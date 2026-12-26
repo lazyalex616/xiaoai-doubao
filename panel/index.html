@@ -148,6 +148,36 @@
               </div>
               <p id="sensitivity-note" class="helper"></p>
             </fieldset>
+            <fieldset class="section native" aria-labelledby="native-heading" aria-describedby="native-note">
+              <div class="row between native-head">
+                <span id="native-heading">原生小爱播报</span>
+                <span id="native-count" hidden></span>
+              </div>
+              <p class="helper" id="native-note">关闭后，音箱会在识别到这类成功提示或附加提醒时短暂静音。失败或无法判断的回复照常播放。</p>
+              <div class="native-list">
+                <label><span id="title-color_temp">灯光色温</span><small id="status-color_temp">未接入</small>
+                  <input type="checkbox" role="switch" data-native="color_temp" data-bit="1"
+                         aria-labelledby="title-color_temp" aria-describedby="status-color_temp" disabled>
+                </label>
+                <label><span id="title-brightness">灯光亮度</span><small id="status-brightness">未接入</small>
+                  <input type="checkbox" role="switch" data-native="brightness" data-bit="2"
+                         aria-labelledby="title-brightness" aria-describedby="status-brightness" disabled>
+                </label>
+                <label><span id="title-lighting">开灯与关灯</span><small id="status-lighting">未接入</small>
+                  <input type="checkbox" role="switch" data-native="lighting" data-bit="4"
+                         aria-labelledby="title-lighting" aria-describedby="status-lighting" disabled>
+                </label>
+                <label><span id="title-volume">音箱音量</span><small id="status-volume">未接入</small>
+                  <input type="checkbox" role="switch" data-native="volume" data-bit="8"
+                         aria-labelledby="title-volume" aria-describedby="status-volume" disabled>
+                </label>
+                <label><span id="title-alarm_volume">闹钟音量</span><small id="status-alarm_volume">未接入</small>
+                  <input type="checkbox" role="switch" data-native="alarm_volume" data-bit="16"
+                         aria-labelledby="title-alarm_volume" aria-describedby="status-alarm_volume" disabled>
+                </label>
+              </div>
+              <p class="helper" id="native-sync" role="status"></p>
+            </fieldset>
             <details class="section" id="secrets">
               <summary>
                 API 密钥 <span id="key-count"></span>

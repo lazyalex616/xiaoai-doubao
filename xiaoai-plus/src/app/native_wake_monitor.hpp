@@ -1,5 +1,7 @@
 #pragma once
 
+#include "app/prompt_policy.hpp"
+#include "audio/prompt_mix.hpp"
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -20,10 +22,22 @@ class NativeWakeMonitor {
   void Start();
   void Stop();
   void ObserveLine(const std::string& line);
+  // Before the first authenticated settings reply all native speech passes through.
+  void SetPrompts(unsigned speak) { speak_.store(speak & All); enabled_.store(true); }
+  unsigned Capabilities() const { return capable_.load() ? All : 0u; }
+  unsigned Suppressed() const { return suppressed_.load(); }
   bool Blocked() const;
 
  private:
   void Loop();
+  void Release();
+  void HandlePrompt(const std::string& line);
+  std::atomic<bool> enabled_{false}, capable_{false};
+  std::atomic<unsigned> speak_{All}, suppressed_{0};
+  PromptPolicy policy_;
+  audio::PromptMix mix_;  // Only the log follower accesses the mixer.
+  unsigned holding_ = Unknown;
+  Clock::time_point confirm_by_{};
   std::function<void()> on_wake_;
   std::string path_;
   std::atomic<bool> stop_{false};

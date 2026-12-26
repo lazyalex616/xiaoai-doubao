@@ -8,7 +8,9 @@ from unittest.mock import AsyncMock
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 
-from .server import Store, allowed, application
+from .server import NATIVE_BITS, Store, allowed, application
+
+QUIET = dict.fromkeys(("color_temp", "brightness", "lighting", "volume", "alarm_volume"), False)
 
 
 class PanelTests(unittest.IsolatedAsyncioTestCase):
@@ -24,6 +26,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         (self.root/"settings.json").write_text(json.dumps(self.settings))
         self.store = Store(self.root)
         self.settings.update(gemini_model="gemini-live-1", gemini_voice="default", doubao_voice="default")
+        self.settings["native_prompts"] = QUIET.copy()
         self.addCleanup(self.store.db.close)
         self.ip = "192.168.1.6"
         self.net = ipaddress.ip_network("192.168.1.0/24")
@@ -78,7 +81,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
     def test_heartbeat_and_counters(self):
         self.assertFalse(self.store.state()["online"])
         self.assertEqual(self.store.heartbeat({"active": False, "applied_revision": 1}),
-                         {"threshold": .035, "revision": 1})
+                         {"threshold": .035, "revision": 1, "native_prompts": QUIET})
         self.assertTrue(self.store.state()["online"])
         self.store.record("doubao", {"seconds": 12, "tokens": 4, "cost_cny": .012})
         self.store.record("doubao", {"sessions": 1})
@@ -107,5 +110,76 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.status, 200)
         self.assertEqual(r.headers["Cache-Control"], "no-store")
         r = await self.post(True, "/device/settings", "", {"active": False, "applied_revision": 1}, self.device)
-        self.assertEqual(json.loads(r.body), {"threshold": .02, "revision": 2})
+        self.assertEqual(json.loads(r.body), {"threshold": .02, "revision": 2, "native_prompts": QUIET})
         self.assertEqual(self.store.applied, 1)
+
+    def test_old_settings_quiet_defaults_partial_edits_and_reload(self):
+        self.assertEqual(self.store.state()["native_prompts"], QUIET)
+        self.assertNotIn("native_prompts", json.loads((self.root/"settings.json").read_text()))
+        self.store.update({"revision": 1, "native_prompts": {"brightness": True, "volume": True}})
+        self.store.update({"revision": 2, "native_prompts": {"brightness": False}})
+        self.store.update({"revision": 3, "sensitivity": "max"})
+        with self.assertRaises(FileExistsError):
+            self.store.update({"revision": 3, "native_prompts": {"volume": False}})
+        state = self.store.state()
+        self.assertEqual(state["native_prompts"], {**QUIET, "volume": True})
+        self.assertEqual(self.store.settings["keys"], self.settings["keys"])
+        self.assertEqual(state["provider"], self.settings["provider"])
+        self.store.heartbeat({"active": False, "applied_revision": 4,
+                              "native_filter": 31, "native_suppressed": 45})
+        loaded = Store(self.root)
+        self.addCleanup(loaded.db.close)
+        self.assertEqual(loaded.state()["native_prompts"], state["native_prompts"])
+        for name in ("native_filter", "native_suppressed"):
+            self.assertEqual(loaded.state()[name], 0)
+            self.assertNotIn(name, loaded.settings)
+
+    def test_native_mask_expires_and_legacy_heartbeat_disables_controls(self):
+        self.assertEqual(NATIVE_BITS, {"color_temp": 1, "brightness": 2, "lighting": 4,
+                                       "volume": 8, "alarm_volume": 16})
+        for mask in (1, 2, 4, 8, 16, 7, 24, 31):
+            self.store.heartbeat({"active": False, "applied_revision": 1,
+                                  "native_filter": mask, "native_suppressed": 9})
+            self.assertEqual(self.store.state()["native_filter"], mask)
+            self.assertEqual(self.store.state()["native_suppressed"], 9)
+        self.store.native_seen -= 60
+        self.store.live = True
+        self.assertEqual(self.store.state()["native_filter"], 0)
+        self.store.heartbeat({"active": True, "applied_revision": 1})
+        self.assertEqual(self.store.state()["native_filter"], 0)
+        self.assertEqual(self.store.state()["native_suppressed"], 0)
+
+    async def test_native_settings_device_exchange_and_conflict(self):
+        origin = "http://" + self.ip + ":18761"
+        edit = {"revision": 1, "native_prompts": {"alarm_volume": True}}
+        saved = await self.post(False, "/api/settings", origin, edit)
+        self.assertEqual(saved.status, 200)
+        state = json.loads(saved.body)
+        self.assertEqual(state["native_filter"], 0)
+        self.assertEqual(state["native_prompts"], {**QUIET, "alarm_volume": True})
+        self.assertEqual((await self.post(False, "/api/settings", origin, edit)).status, 409)
+        heartbeat = {"active": False, "applied_revision": 1, "native_filter": 16, "native_suppressed": 7}
+        response = await self.post(True, "/device/settings", "", heartbeat, self.device)
+        self.assertEqual(json.loads(response.body), {"revision": 2, "threshold": .035,
+                                                    "native_prompts": state["native_prompts"]})
+        app = application(self.store, self.ip, self.net)
+        app.freeze()
+        request = make_mocked_request("GET", "/api/state", headers={"Host": self.ip + ":18761"},
+                                      app=app).clone(remote=self.ip)
+        public = json.loads((await app._handle(request)).body)
+        self.assertEqual(public["native_filter"], 16)
+        self.assertEqual(public["native_suppressed"], 7)
+        self.assertEqual(public["applied_revision"], 1)
+        self.assertEqual(public["native_prompts"], state["native_prompts"])
+
+    async def test_reject_bad_prompts_or_heartbeat_text_before_any_mutation(self):
+        origin = "http://" + self.ip + ":18761"
+        for entry in (1, [], None, {"unknown": False}, {"volume": 1}, {"lighting": "false"}):
+            change = {"revision": 1, "native_prompts": entry}
+            self.assertEqual((await self.post(False, "/api/settings", origin, change)).status, 400)
+        for extra in ({"native_filter": -1}, {"native_filter": 32}, {"native_filter": True},
+                      {"native_suppressed": -1}, {"native_suppressed": "1"}, {"text": "private"}):
+            data = {"active": False, "applied_revision": 1, **extra}
+            self.assertEqual((await self.post(True, "/device/settings", "", data, self.device)).status, 400)
+        self.assertIsNone(self.store.last_seen)
+        self.assertEqual(self.store.settings, self.settings)

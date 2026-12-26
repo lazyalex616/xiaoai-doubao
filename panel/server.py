@@ -24,6 +24,7 @@ else:
 ROOT = Path(__file__).resolve().parent
 CST = dt.timezone(dt.timedelta(hours=8))
 THRESHOLDS = {"normal": .05, "high": .035, "max": .02}
+NATIVE_BITS = {"color_temp": 1, "brightness": 2, "lighting": 4, "volume": 8, "alarm_volume": 16}
 MODELS = {"doubao_model": doubao.MODEL}
 CHOICES = {"gemini_model": gemini.MODELS, "gemini_voice": gemini.VOICES,
            "doubao_voice": doubao.VOICES, "provider": ("doubao", "gemini"), "sensitivity": THRESHOLDS,
@@ -39,6 +40,14 @@ def today():
     return dt.datetime.now(CST).date()
 
 
+def native_prompts(values, current=None):
+    """Missing preferences default to quiet. A partial edit retains the other preferences."""
+    if (not isinstance(values, dict) or set(values) - NATIVE_BITS.keys()
+            or any(type(v) is not bool for v in values.values())):
+        raise ValueError
+    return {**dict.fromkeys(NATIVE_BITS, False), **(current or {}), **values}
+
+
 class Store:
     def __init__(self, directory):
         self.root = Path(directory)
@@ -47,6 +56,10 @@ class Store:
         for key, default in (("gemini_model", gemini.MODEL), ("gemini_voice", "default"),
                              ("doubao_voice", "default")):
             self.settings.setdefault(key, default)
+        self.settings["native_prompts"] = native_prompts(self.settings.get("native_prompts", {}))
+        self.native_filter = 0
+        self.native_suppressed = 0
+        self.native_seen = None
         self.secret = (self.root / "device").read_text().strip()
         if not re.fullmatch("[a-f0-9]{64}", self.secret):
             raise ValueError("Invalid device binding")
@@ -81,15 +94,20 @@ class Store:
             "SELECT * FROM days WHERE date>=? ORDER BY date,provider",
             ((date-dt.timedelta(days=30)).isoformat(),))]
         online = bool(self.last_seen and time.time()-self.last_seen < 55)
+        recent_filter = self.native_seen is not None and time.monotonic() - self.native_seen < 55
         s = self.settings
         return {**MODELS, **{k: s[k] for k in (*CHOICES, "search", "revision")},
+                "native_prompts": s["native_prompts"].copy(),
+                "native_filter": self.native_filter if recent_filter else 0,
+                "native_suppressed": self.native_suppressed,
                 "keys": {k: bool(s["keys"].get(k)) for k in ("doubao", "gemini", "search")},
                 "online": self.live or online, "active": self.live or (online and self.busy),
                 "last_seen": self.last_seen, "applied_revision": self.applied,
                 "usage": rows, "today": date.isoformat(), "month": date.isoformat()[:7]}
 
     def update(self, patch):
-        if not isinstance(patch, dict) or set(patch) - {*CHOICES, "keys", "search", "revision", *MODELS}:
+        if not isinstance(patch, dict) or set(patch) - {
+                *CHOICES, "keys", "search", "revision", "native_prompts", *MODELS}:
             raise ValueError
         s = self.settings
         if type(patch.get("revision")) is not int or patch["revision"] != s["revision"]:
@@ -99,7 +117,8 @@ class Store:
             raise ValueError
         if any(not isinstance(v, str) or not re.fullmatch(r"[!-~]{12,512}", v) for v in keys.values()):
             raise ValueError
-        changed = {k: patch.get(k, s[k]) for k in (*CHOICES, "search")}
+        changed = {**s, **{k: patch.get(k, s[k]) for k in (*CHOICES, "search")}}
+        changed["native_prompts"] = native_prompts(patch.get("native_prompts", {}), s["native_prompts"])
         if type(changed["search"]) is not bool or any(
                 not isinstance(changed[k], str) or changed[k] not in v for k, v in CHOICES.items()):
             raise ValueError
@@ -119,14 +138,24 @@ class Store:
         self.settings = changed
 
     def heartbeat(self, data):
-        if type(data.get("active")) is not bool or type(data.get("applied_revision")) is not int:
+        if not isinstance(data, dict) or set(data) - {
+                "active", "applied_revision", "native_filter", "native_suppressed"}:
             raise ValueError
+        mask, counter = data.get("native_filter", 0), data.get("native_suppressed", 0)
+        if (type(data.get("active")) is not bool or type(data.get("applied_revision")) is not int
+                or type(mask) is not int or not 0 <= mask <= sum(NATIVE_BITS.values())
+                or type(counter) is not int or not 0 <= counter <= 2**53 - 1):
+            raise ValueError
+        self.native_filter = mask
+        self.native_suppressed = counter
+        self.native_seen = time.monotonic()
         self.last_seen = int(time.time())
         self.busy = data["active"]
         s = self.settings
         if 0 <= data["applied_revision"] <= s["revision"]:
             self.applied = data["applied_revision"]
-        return {"threshold": THRESHOLDS[s["sensitivity"]], "revision": s["revision"]}
+        return {"threshold": THRESHOLDS[s["sensitivity"]], "revision": s["revision"],
+                "native_prompts": s["native_prompts"].copy()}
 
 
 def allowed(address, net, authority, host, origin=None, writing=False):

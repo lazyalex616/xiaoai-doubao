@@ -62,6 +62,27 @@ and color temperature templates. A successful light command means the request wa
 The lamp state is unknown. Media skips only verify a playing state. No arbitrary shell or raw NLP tool
 is exposed. Only the relay mode enables these commands.
 
+### Stock XiaoAi replies on OH2P
+
+The five native reply preferences apply to color temperature, brightness, light power, speaker
+volume and alarm volume. A checked switch plays the original response. An unchecked switch requests
+quiet handling of known success phrases and already-at-target replies. A new gateway defaults all five
+to unchecked. Old clients retain stock playback and the console marks unavailable controls.
+
+The optional relay client follows new local events only. It pairs a final voice command and a short
+response by dialogue ID, requires the local TTS stream and a recent timestamp, and accepts only
+whole known replies. Errors, unknown wording and mismatched replies pass through. The device sends
+capability bits and a counter to the gateway. The counter records matching playback starts under
+a mute lease. It cannot measure acoustic silence or verify the physical lamp. No transcript is sent
+to the console, and the gateway does not need access to a home automation hub.
+
+The implementation temporarily lowers the shared ALSA playback channel during a match. It never
+sends stop or pause commands, and never writes the saved volume. A watchdog restores the previous
+levels on completion, missing playback start, timeout or parent exit, unless another mixer client
+changed them. An opening syllable may escape and simultaneous audio can be attenuated. Only install
+this build where that behavior is acceptable. Killing the watchdog itself or a persistent mixer
+failure can prevent restoration. The stock firmware and its dialogue history are unchanged.
+
 For offline tests use Python 3.12 with aiohttp and run
 `python -m unittest panel.test_server panel.test_doubao panel.test_gemini` from the repository root.
 The existing CMake host harness also contains the native control and wake-word tests.

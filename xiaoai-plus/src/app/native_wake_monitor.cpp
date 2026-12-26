@@ -1,6 +1,9 @@
 #include "app/native_wake_monitor.hpp"
 
 #include <fstream>
+#include <string_view>
+#include <sys/time.h>
+#include <ctime>
 #include <sys/stat.h>
 
 namespace xiaoai_plus::app {
@@ -50,11 +53,71 @@ void NativeWakeMonitor::ObserveLine(const std::string& line) {
   }
 }
 
+// The device emits local syslog timestamps with microsecond precision.
+// Reject queued or rotated history even when all the identifiers match.
+static bool Fresh(const std::string& line) {
+  if (line.size() < 29 || line.compare(22,6," OH2P ") || line[15] != '.') return false;
+  timeval wall{};
+  if (gettimeofday(&wall,nullptr)) return false;
+  std::tm calendar{};
+  if (!localtime_r(&wall.tv_sec,&calendar)) return false;
+  char stamp[32]{};
+  for (int delay : {0,1}) {
+    auto sec = wall.tv_sec - delay;
+    if (!localtime_r(&sec,&calendar) ||
+        !std::strftime(stamp,sizeof stamp,"%b %e %H:%M:%S",&calendar)) return false;
+    if (line.compare(0,15,stamp)) continue;
+    long micros = 0;
+    for (int i=16;i<22;++i) {
+      if (line[i]<'0' || line[i]>'9') return false;
+      micros=micros*10+(line[i]-'0');
+    }
+    const long age=delay*1000000L + wall.tv_usec - micros;
+    return age>=0 && age<105000;
+  }
+  return false;
+}
+
+void NativeWakeMonitor::Release() {
+  if (holding_) mix_.End();
+  holding_=Unknown;
+  confirm_by_={};
+}
+
+void NativeWakeMonitor::HandlePrompt(const std::string& line) {
+  if (!capable_.load()) return;
+  const auto now=Clock::now();
+  const auto pns=PromptPolicy::Payload(line,"mipns-xiaomi");
+  const auto decision=policy_.Observe(line,now,speak_.load());
+  if (decision.release) Release();
+  if (decision.suppress && !holding_ && Blocked() && Fresh(line) &&
+      !(speak_.load() & decision.suppress) && mix_.Begin(decision.duration_ms)) {
+    holding_=decision.suppress;
+    confirm_by_=now+std::chrono::milliseconds(440);
+  }
+  if (holding_ && pns.find("enter notify do play tts start!")!=std::string_view::npos) {
+    if (confirm_by_==Clock::time_point{} || now>confirm_by_ || !mix_.Active()) {
+      Release();
+    } else {
+      ++suppressed_;
+      confirm_by_={};
+    }
+  }
+}
+
 void NativeWakeMonitor::Loop() {
   ino_t inode = 0;
   std::streamoff offset = 0;
   std::string partial;
+  auto next_check=Clock::time_point{};
   while (!stop_.load()) {
+    auto now=Clock::now();
+    if (enabled_.load() && now>=next_check && !holding_) {
+      capable_.store(mix_.Available());
+      next_check=now+std::chrono::seconds(20);
+    }
+    if (holding_ && ((holding_ & speak_.load()) || !mix_.Active() ||
+        (confirm_by_!=Clock::time_point{} && now>confirm_by_))) Release();
     struct stat st {};
     if (stat(path_.c_str(), &st) == 0) {
       if (inode == 0) {
@@ -64,6 +127,8 @@ void NativeWakeMonitor::Loop() {
       } else if (inode != st.st_ino || st.st_size < offset) {
         inode = st.st_ino;
         offset = 0;  // Inspect new lines written during rotation.
+        Release();
+        policy_.Reset();
         partial.clear();
       } else if (st.st_size > offset) {
         std::ifstream file(path_, std::ios::binary);
@@ -78,7 +143,9 @@ void NativeWakeMonitor::Loop() {
             partial.append(buf, static_cast<size_t>(n));
             size_t end;
             while ((end = partial.find('\n')) != std::string::npos) {
-              ObserveLine(partial.substr(0, end));
+              auto line=partial.substr(0,end);
+              ObserveLine(line);
+              if (enabled_.load()) HandlePrompt(line);
               partial.erase(0, end + 1);
             }
             if (partial.size() > 16384) partial.clear();
@@ -86,8 +153,11 @@ void NativeWakeMonitor::Loop() {
         }
       }
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const bool quick=enabled_.load() && (holding_ || Blocked());
+    std::this_thread::sleep_for(std::chrono::milliseconds(quick ? 12 : 100));
   }
+  Release();
+  capable_.store(false);
 }
 
 }  // namespace xiaoai_plus::app
