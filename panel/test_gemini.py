@@ -211,10 +211,24 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
         result["call_id"] = request["call_id"]
         await self.wire.from_device(result)
         response = (await self.cloud.read())["toolResponse"]["functionResponses"][0]
-        self.assertEqual(response, {"id": "id-1", "name": "speaker_volume",
-                                    "response": {"ok": True, "value": 39}})
+        self.assertIn("error", response["response"])
+        await self.wire.from_cloud(tool("exact", action="set", value=40))
+        exact = await self.device.read("local.volume.request")
+        await self.wire.from_device({**result, "call_id": exact["call_id"], "value": 40})
+        answer = (await self.cloud.read())["toolResponse"]["functionResponses"][0]
+        self.assertEqual(answer["response"], {"ok": True, "value": 40})
         await self.wire.from_device(result)
         self.assertTrue(self.cloud.tx.empty())
+
+    async def test_volume_limits_cannot_report_change(self):
+        for action, value in [("up", 100), ("down", 0)]:
+            await self.wire.from_cloud(tool(action, action=action))
+            req = await self.device.read("local.volume.request")
+            await self.wire.from_device({"type": "local.volume.result", "call_id": req["call_id"],
+                                         "ok": False, "value": value, "at_limit": True})
+            answer = (await self.cloud.read())["toolResponse"]["functionResponses"][0]
+            self.assertEqual(answer["response"]["value"], value)
+            self.assertIn("no change", answer["response"]["error"])
 
     async def test_explicit_native_media_and_readback(self):
         config = gemini._setup({}, True, True)
@@ -228,12 +242,12 @@ class Adapter(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("value", req)
             result = {"ok": True}
             if action != "prev":
-                result["status"] = i % 3
+                result["status"] = 3 if action == "status" else i % 3
             await self.wire.from_device({"type": "local.volume.result", "call_id": req["call_id"],
                                          "extra": "never-forward", **result})
             answer = (await self.cloud.read())["toolResponse"]["functionResponses"][0]
             self.assertEqual(answer["response"], result)
-        for i, status in enumerate((None, False, -1, 3, "2")):
+        for i, status in enumerate((None, False, -1, 4, "2")):
             await self.wire.from_cloud(tool("bad-" + str(i), action="status"))
             req = await self.device.read("local.volume.request")
             await self.wire.from_device({"type": "local.volume.result", "call_id": req["call_id"],

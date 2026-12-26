@@ -70,9 +70,17 @@ int main(int argc, char** argv) {
   set["value"] = 99;
   run(set, "value", 99);
   run(request("up"), "value", 100);
+  const auto ceiling = Execute(request("up"), mock);
+  assert(ceiling.at("ok") == false && ceiling.at("at_limit") == true && ceiling.at("value") == 100);
   volume = 1;
   run(request("down"), "value", 0);
+  const auto floor = Execute(request("down"), mock);
+  assert(floor.at("ok") == false && floor.at("at_limit") == true && floor.at("value") == 0);
   run(request("status"), "status", 2);
+  status = 3;
+  run(request("status"), "status", 3);
+  status = 4;
+  assert(Execute(request("status"), mock).at("ok") == false);
   for (auto name : {"play", "next", "prev", "pause"}) run(request(name), "status", name == std::string("pause") ? 2 : 1);
   assert(writes == 9);
 

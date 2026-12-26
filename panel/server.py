@@ -6,19 +6,20 @@ import ipaddress
 import json
 import logging
 import os
-from pathlib import Path
 import re
 import sqlite3
 import ssl
 import time
+from pathlib import Path
 
 import aiohttp
 from aiohttp import web
+
 if __package__:
-    from . import gemini, doubao
+    from . import doubao, gemini
 else:
-    import gemini
     import doubao
+    import gemini
 
 ROOT = Path(__file__).resolve().parent
 CST = dt.timezone(dt.timedelta(hours=8))
@@ -202,8 +203,8 @@ def application(store, ip, net, device=False):
                     await doubao.bridge(*args, s["keys"].get("search", ""), s["search_type"], s["doubao_voice"])
                 else:
                     await gemini.bridge(*args, voice=s["gemini_voice"])
-        except Exception as ex:
-            logging.warning("Voice session ended (%s / %s)", provider, type(ex).__name__)
+        except Exception as ex:  # noqa: BLE001 - keep provider errors and headers out of logs
+            logging.getLogger(__name__).warning("Voice session ended (%s / %s)", provider, type(ex).__name__)
             if ws.prepared and not ws.closed:
                 await ws.send_json({"type": "error", "error": {"code": 50000000, "message": "provider unavailable"}})
         finally:

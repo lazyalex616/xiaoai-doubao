@@ -306,7 +306,7 @@ inline Json Execute(const Json& msg, Call call, std::int64_t now = -1) {
     const auto read = [&]() {
       const auto response = call(media ? "player_get_play_status" : "player_get_context",
                                  Json::object(), deadline);
-      return ReadInfo(response, media ? "status" : "volume", media ? 2 : 100);
+      return ReadInfo(response, media ? "status" : "volume", media ? 3 : 100);
     };
     int target = -1;
     const bool write = action != "get" && action != "status";
@@ -321,6 +321,11 @@ inline Json Execute(const Json& msg, Call call, std::int64_t now = -1) {
           const int before = read();
           if (before < 0) return result;
           target = std::clamp(before + (action == "up" ? 4 : -4), 0, 100);
+          if (target == before) {
+            result["value"] = before;
+            result["at_limit"] = true;
+            return result;
+          }
         }
         args = {{"volume", target}, {"beep", 0}, {"tts_silence", true}};
       }

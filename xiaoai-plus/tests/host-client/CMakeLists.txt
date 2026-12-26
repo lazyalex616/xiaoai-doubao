@@ -50,6 +50,7 @@ target_link_libraries(duplex_protocol_test PRIVATE nlohmann_json::nlohmann_json)
 
 add_executable(config_auth_test
   ../config_auth_test.cpp "${REPO}/src/config/config.cpp")
+target_link_libraries(config_auth_test PRIVATE OpenSSL::Crypto)
 target_include_directories(config_auth_test PRIVATE "${REPO}/src")
 
 add_executable(conversation_policy_test ../conversation_policy_test.cpp)

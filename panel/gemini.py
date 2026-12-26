@@ -43,7 +43,7 @@ _VOLUME = {
     "description": ("Only on an explicit user request, read or change this speaker's "
                     "volume (get, set, up, down), or control native media playback "
                     "(play resumes, pause, prev, next, status). For volume use value only for set, "
-                    "in percent, 0 to 100. Media status: 0 stopped, 1 playing, 2 paused. "
+                    "in percent, 0 to 100. Media status: 0 stopped, 1 playing, 2 paused, 3 unspecified. "
                     "Read night mode, voice, timers or alarms. For create_timer supply "
                     "only seconds. For create_alarm supply only hour and minute for "
                     "the next Beijing time occurrence, once. Never guess a time or "
@@ -298,26 +298,34 @@ class SpeakerRelay:
         # Local IDs are opaque and never accepted outside this exact call.
         local_id = uuid.uuid4().hex
         timeout = 6 if args["action"] in _LIGHTS else 3
-        self.pending[local_id] = (call_id, time.monotonic() + timeout, args["action"])
+        self.pending[local_id] = (call_id, time.monotonic() + timeout, dict(args))
         await self.device.send_json({"type": "local.volume.request", "call_id": local_id, **args})
 
     async def tool_result(self, msg):
         pending = self.pending.pop(msg.get("call_id"), None)
         if pending:
-            call_id, deadline, action = pending
+            call_id, deadline, args = pending
+            action = args["action"]
             value, status = msg.get("value"), msg.get("status")
             result = {"error": "Speaker action could not be verified"}
-            if msg.get("ok") is True and time.monotonic() <= deadline:
+            if time.monotonic() > deadline:
+                await self.tool_response(call_id, result)
+                return
+            if (msg.get("ok") is False and msg.get("at_limit") is True
+                    and type(value) is int and (action, value) in (("up", 100), ("down", 0))):
+                result = {"error": "Already at volume limit, no change", "value": value}
+            elif msg.get("ok") is True:
                 if action in (*_READ, *_CREATE, *_LIGHTS):
                     data = _speaker_data(action, msg.get("data"))
                     if data:
                         result = {"ok": True, "data": data}
                 elif action in _MEDIA:
-                    if type(status) is int and 0 <= status <= 2:
+                    if type(status) is int and 0 <= status <= 3:
                         result = {"ok": True, "status": status}
                     elif "status" not in msg and action != "status":
                         result = {"ok": True}
-                elif type(value) is int and 0 <= value <= 100:
+                elif (type(value) is int and 0 <= value <= 100
+                      and (action != "set" or value == args["value"])):
                     result = {"ok": True, "value": value}
             await self.tool_response(call_id, result)
 

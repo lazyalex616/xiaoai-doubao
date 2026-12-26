@@ -1,5 +1,9 @@
 #include "config/config.hpp"
 #include <arpa/inet.h>
+#include <cerrno>
+#include <memory>
+#include <openssl/pem.h>
+#include <openssl/x509v3.h>
 
 #include <algorithm>
 #include <cctype>
@@ -58,7 +62,28 @@ void CheckConfigParent(const std::string& path) {
   }
 }
 
-// No exceptions containing paths or contents; a bad memory credential must not stop voice.
+// A single pre-provisioned local certificate identifies the host. Both TLS
+// clients also verify the certificate chain and name on every connection.
+std::string RelayOrigin(const std::string& path) {
+  struct stat st{};
+  if (lstat(path.c_str(), &st)!=0 || !S_ISREG(st.st_mode) || st.st_uid!=geteuid() ||
+      (st.st_mode & 0022) || st.st_size>16384)
+    throw std::runtime_error("invalid relay certificate file");
+  std::unique_ptr<BIO, decltype(&BIO_free)> file(BIO_new_file(path.c_str(),"r"), BIO_free);
+  std::unique_ptr<X509, decltype(&X509_free)> cert(
+      file ? PEM_read_bio_X509(file.get(),nullptr,nullptr,nullptr) : nullptr, X509_free);
+  char host[64]{};
+  int size = cert ? X509_NAME_get_text_by_NID(X509_get_subject_name(cert.get()),
+                                              NID_commonName,host,sizeof host) : -1;
+  in_addr address{};
+  if (size<=0 || size>15 || std::string(host).size()!=static_cast<size_t>(size) ||
+      inet_pton(AF_INET,host,&address)!=1 || (ntohl(address.s_addr)>>16)!=0xc0a8 ||
+      X509_check_ip_asc(cert.get(),host,0)!=1 ||
+      X509_check_host(cert.get(),host,size,X509_CHECK_FLAG_NEVER_CHECK_SUBJECT,nullptr)!=1)
+    throw std::runtime_error("invalid relay endpoint identity");
+  return "https://" + std::string(host) + ":18762";
+}
+
 bool LoadMemorySecret(const std::string& path, std::string* secret) {
   try { CheckConfigParent(path); } catch (...) { return false; }
   const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
@@ -484,6 +509,38 @@ Config load(const std::string& path, bool memory_only) {
     }
   }
 
+  // The device-specific binding is optional. Never send a provider credential
+  // to a LAN endpoint or rewrite the original provider configuration.
+  const auto sep = path.find_last_of('/');
+  const auto base = sep == std::string::npos ? std::string("./") : path.substr(0, sep+1);
+  if (path.substr(sep == std::string::npos ? 0 : sep+1) == "config.ini" && !memory_only) {
+    const auto binding = base + "relay.device";
+    struct stat info{};
+    if (lstat(binding.c_str(), &info)==0) {
+      if (!cfg.realtime.relay_origin.empty() || cfg.realtime.protocol!="v3" ||
+          cfg.memory.enabled || cfg.conversation.ordinary_barge_in ||
+          cfg.conversation.duplex_mode!="full")
+        throw std::runtime_error("incompatible device relay settings");
+      std::string token;
+      if (!LoadMemorySecret(binding, &token))
+        throw std::runtime_error("invalid private device binding");
+      cfg.realtime.preset.ca_file = base + "relay.crt";
+      cfg.realtime.relay_origin = RelayOrigin(cfg.realtime.preset.ca_file);
+      cfg.realtime.api_key = std::move(token);
+      cfg.realtime.websearch_api_key.clear();
+      cfg.realtime.resume_dialog = true;
+      cfg.audio.led = true;
+      cfg.wakeup.spoken_cues = true;
+      cfg.wakeup.say_hello.clear();
+      cfg.conversation.echo_canceller = "subband";
+      cfg.conversation.smart_turn = false;
+      // Boot with the tested default. The authenticated idle heartbeat
+      // applies the user's actual setting independently of startup order.
+      cfg.wakeup.kws_threshold = Wakeup{}.kws_threshold;
+    } else if (errno!=ENOENT) {
+      throw std::runtime_error("cannot inspect device binding");
+    }
+  }
   if (cfg.memory.enabled && !cfg.memory.device_secret_file.empty()) {
     cfg.memory.device_secret.clear(); // Explicit file never falls back to an inline secret.
     if (!LoadMemorySecret(cfg.memory.device_secret_file, &cfg.memory.device_secret)) {

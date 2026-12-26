@@ -72,6 +72,8 @@ KeywordSplit SplitKeywords(const std::string& path) {
       ++out.wake_count;
     }
   }
+  const auto extra = AddRepeatPronunciations(out.wake_lines);
+  if (extra) kLog->info("additional repeated wake pronunciations={}", extra);
   if (out.wake_count == 0) {
     throw std::runtime_error("wakeup.keywords_file has no wake keyword: " + path);
   }

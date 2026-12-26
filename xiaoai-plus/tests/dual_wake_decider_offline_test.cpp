@@ -25,6 +25,14 @@ int main() {
     assert(WakeLineForSpotter(other) == other);
   }
 
+  using xiaoai_plus::wakeup::AddRepeatPronunciations;
+  auto words = WakeLineForSpotter("d òu b āo d òu b āo #0.035 @豆包豆包") + "\n";
+  assert(AddRepeatPronunciations(words)==3);
+  assert(words == repeated + "\nd ōu b āo d òu b āo @豆包豆包\n"
+                          "d òu b āo d ōu b āo @豆包豆包\nd ōu b āo d ōu b āo @豆包豆包\n");
+  assert(AddRepeatPronunciations(words)==0);
+  std::string custom = "d òu b āo @豆包\n";
+  assert(AddRepeatPronunciations(custom)==0);
   // Combined lexicon: a long model hit wins over the short prefix.
   DualWakeDecider combined(true);
   assert(!combined.OnHit("豆包", t));

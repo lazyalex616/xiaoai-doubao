@@ -34,6 +34,18 @@ provider on failure.
 
 ### Existing OH2P client
 
+For an existing v3 full-duplex install with memory and ordinary barge-in off, keep the original
+`config.ini` intact. Install the rebuilt binary, the public `relay.crt` and a separate `relay.device`
+beside it. The binding file contains only the 64-character device token (optional final LF), mode 0600.
+The certificate common name and both SAN entries must identify the same private IPv4 address.
+Use the service account as owner. Start without an explicit relay origin in the config. The binding
+overrides credentials in memory, enables local cues, ring, subband echo control and session resumption,
+and selects the endpoint from the certificate. The original provider credentials stay on disk unused.
+Check with `--check-config -c config.ini` and confirm the applied revision on the console after startup.
+The listener handles four tone combinations of the full repeated phrase and applies changes while idle.
+
+For a new install using an explicit relay origin, omit `relay.device` and follow these steps instead.
+
 Install the rebuilt ARM executable and the public `relay.crt` beside the private `config.ini`. Keep the
 device's existing assets and persona. Under `[realtime]`, set `relay_origin` to `https://<NAS IPv4>:18762`,
 `protocol = v3`, `model = 1.2.6.1`, `resume_dialog = on`, and `api_key` to the device token. Remove cloud

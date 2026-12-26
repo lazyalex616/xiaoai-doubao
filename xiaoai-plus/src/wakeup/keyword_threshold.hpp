@@ -23,4 +23,19 @@ inline std::string WakeLineForSpotter(const std::string& line) {
   return result + "@豆包豆包";
 }
 
+// Keep all four syllables. Far-field Mandarin can lose the falling tone
+// on either "dou". These pronunciations still map to one trigger label.
+inline int AddRepeatPronunciations(std::string& lines) {
+  if (("\n" + lines).find("\nd òu b āo d òu b āo @豆包豆包\n") == std::string::npos)
+    return 0;
+  int added = 0;
+  for (const std::string variant : {"d ōu b āo d òu b āo", "d òu b āo d ōu b āo",
+                                    "d ōu b āo d ōu b āo"}) {
+    if (("\n" + lines).find("\n" + variant + " ") != std::string::npos) continue;
+    lines += variant + " @豆包豆包\n";
+    ++added;
+  }
+  return added;
+}
+
 }  // namespace xiaoai_plus::wakeup

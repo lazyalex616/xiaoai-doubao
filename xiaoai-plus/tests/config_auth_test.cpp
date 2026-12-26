@@ -3,6 +3,7 @@
 #endif
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <stdexcept>
 #include <string>
@@ -283,6 +284,34 @@ int main() {
     out << "[realtime]\napi_key = test-only-key\n";
   }
   assert(chmod(bad_parent_path.c_str(), 0600) == 0);
+  {
+    const auto base = std::string(dirname) + "/";
+    auto write = [&](const std::string& file, const std::string& data) {
+      { std::ofstream out(base+file); out << data; }
+      assert(chmod((base+file).c_str(), 0600)==0);
+    };
+    write("config.ini", "[realtime]\nprotocol=v3\napi_key=direct-key\nwebsearch_api_key=old-search\n"
+                        "[conversation]\nduplex_mode=full\nsmart_turn=on\n[wakeup]\nkws_threshold=0.10\n");
+    write("relay.device",std::string(64,'c'));
+    write("relay.crt", "fixture");
+    bool refused=false;
+    try { (void)xiaoai_plus::config::load(bad_parent_path); } catch (...) { refused=true; }
+    assert(refused);
+    std::string command="openssl req -x509 -newkey rsa:2048 -nodes -keyout /dev/null "
+        "-subj /CN=192.168.1.2 -addext subjectAltName=DNS:192.168.1.2,IP:192.168.1.2 -days 1 -out "
+        +base+"relay.crt 2>/dev/null";
+    assert(std::system(command.c_str())==0);
+    const auto bound=xiaoai_plus::config::load(bad_parent_path);
+    assert(bound.realtime.api_key==std::string(64,'c'));
+    assert(bound.realtime.websearch_api_key.empty() && bound.realtime.resume_dialog);
+    assert(bound.realtime.preset.ca_file==base+"relay.crt");
+    assert(bound.conversation.echo_canceller=="subband" && !bound.conversation.smart_turn);
+    assert(bound.wakeup.spoken_cues && bound.wakeup.say_hello.empty());
+    assert(bound.wakeup.kws_threshold==0.035f);
+    assert(bound.realtime.ws_url()=="wss://192.168.1.2:18762/device/live");
+    for (auto file: {"relay.device","relay.crt"}) std::remove((base+file).c_str());
+    assert(xiaoai_plus::config::load(bad_parent_path).realtime.api_key=="direct-key");
+  }
   assert(chmod(dirname, 0777) == 0);
   rejected = false;
   try {

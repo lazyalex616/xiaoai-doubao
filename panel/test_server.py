@@ -1,13 +1,14 @@
 import ipaddress
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
-from .server import application, Store, allowed
+
+from .server import Store, allowed, application
 
 
 class PanelTests(unittest.IsolatedAsyncioTestCase):
