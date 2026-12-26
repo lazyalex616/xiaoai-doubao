@@ -149,6 +149,69 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.state()["native_filter"], 0)
         self.assertEqual(self.store.state()["native_suppressed"], 0)
 
+    async def test_native_only_authenticated_independent_lease(self):
+        report = {"native_only": True, "native_filter": 7, "native_suppressed": 9,
+                  "applied_revision": 0}
+        with self.assertRaises(web.HTTPForbidden):
+            await self.post(True, "/device/settings", "", report)
+        result = await self.post(True, "/device/settings", "", report, self.device)
+        self.assertEqual(json.loads(result.body),
+                         {"revision": 1, "threshold": .035, "native_prompts": QUIET})
+        state = self.store.state()
+        self.assertFalse(state["online"] or state["active"])
+        self.assertIsNone(state["last_seen"])
+        self.assertEqual(state["native_filter"], 7)
+        self.store.heartbeat({"active": True, "applied_revision": 1})
+        self.assertEqual(self.store.state()["applied_revision"], 0)
+        self.assertEqual(self.store.applied, 1)
+        self.store.last_seen -= 10
+        before = self.store.state()
+        self.store.heartbeat({**report, "applied_revision": 1})
+        after = self.store.state()
+        self.assertEqual(after["applied_revision"], 1)
+        for field in ("online", "active", "last_seen", "usage", "revision", "provider"):
+            self.assertEqual(after[field], before[field])
+        self.store.heartbeat({"active": False, "applied_revision": 0})
+        self.assertEqual(self.store.state()["applied_revision"], 0)
+        self.assertEqual(self.store.state()["native_suppressed"], 9)
+        self.store.native_seen -= 54
+        stamp = self.store.native_seen
+        self.store.heartbeat({"active": False, "applied_revision": 1})
+        self.assertEqual(self.store.native_seen, stamp)
+        self.store.native_seen -= 2
+        self.assertEqual(self.store.state()["native_filter"], 0)
+        self.assertEqual(self.store.state()["native_suppressed"], 0)
+        self.assertEqual(self.store.state()["applied_revision"], 1)
+
+    def test_full_client_supersedes_sidecar_and_old_heartbeats_do_not_block_it(self):
+        self.store.heartbeat({"active": True, "applied_revision": 1})
+        report = {"native_only": True, "native_filter": 7, "native_suppressed": 9,
+                  "applied_revision": 0}
+        self.store.heartbeat(report)
+        self.assertEqual(self.store.state()["native_filter"], 7)
+        self.store.heartbeat({"active": True, "applied_revision": 1,
+                              "native_filter": 31, "native_suppressed": 1})
+        self.store.heartbeat(report)
+        state = self.store.state()
+        self.assertEqual((state["native_filter"], state["native_suppressed"],
+                          state["applied_revision"]), (31, 1, 1))
+        self.store.native_seen -= 56
+        self.store.heartbeat(report)
+        self.assertEqual(self.store.state()["native_filter"], 7)
+        self.assertEqual(self.store.state()["applied_revision"], 0)
+
+    def test_invalid_sidecar_does_not_change_either_heartbeat(self):
+        report = {"native_only": True, "native_filter": 7, "native_suppressed": 2,
+                  "applied_revision": 0}
+        before = self.store.state()
+        for data in [{**report, "active": True}, {**report, "native_only": 1},
+                     {**report, "applied_revision": 2}, {**report, "native_suppressed": False},
+                     *[{k: v for k, v in report.items() if k != missing} for missing in report]]:
+            with self.assertRaises(ValueError):
+                self.store.heartbeat(data)
+        self.assertEqual(self.store.state(), before)
+        self.assertIsNone(self.store.native_seen)
+
     async def test_native_settings_device_exchange_and_conflict(self):
         origin = "http://" + self.ip + ":18761"
         edit = {"revision": 1, "native_prompts": {"alarm_volume": True}}

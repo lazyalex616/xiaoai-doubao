@@ -196,6 +196,19 @@ if(CMAKE_CROSSCOMPILING)
   target_link_options(xiaoai_input_keys PRIVATE -static -Wl,-z,noexecstack)
 endif()
 
+add_executable(oh2p_prompt_probe EXCLUDE_FROM_ALL tests/oh2p_prompt_probe.cpp)
+target_link_libraries(oh2p_prompt_probe PRIVATE xiaoai_plus_core)
+if(CMAKE_CROSSCOMPILING)
+  target_link_options(oh2p_prompt_probe PRIVATE -static -Wl,-z,noexecstack)
+endif()
+
+# Optional upgrade bridge for a previous, still-running relay client.
+add_executable(oh2p_prompt_transition EXCLUDE_FROM_ALL src/app/prompt_transition.cpp)
+target_link_libraries(oh2p_prompt_transition PRIVATE xiaoai_plus_core)
+if(CMAKE_CROSSCOMPILING)
+  target_link_options(oh2p_prompt_transition PRIVATE -static -Wl,-z,noexecstack)
+endif()
+
 # --- main executable ---
 add_executable(xiaoai_plus_speaker src/main.cpp)
 target_link_libraries(xiaoai_plus_speaker PRIVATE xiaoai_plus_core)

@@ -60,6 +60,7 @@ class Store:
         self.native_filter = 0
         self.native_suppressed = 0
         self.native_seen = None
+        self.native_only_revision = None
         self.secret = (self.root / "device").read_text().strip()
         if not re.fullmatch("[a-f0-9]{64}", self.secret):
             raise ValueError("Invalid device binding")
@@ -95,14 +96,16 @@ class Store:
             ((date-dt.timedelta(days=30)).isoformat(),))]
         online = bool(self.last_seen and time.time()-self.last_seen < 55)
         recent_filter = self.native_seen is not None and time.monotonic() - self.native_seen < 55
+        temporary = self.native_only_revision is not None
+        applied = min(self.applied, self.native_only_revision) if temporary and recent_filter else self.applied
         s = self.settings
         return {**MODELS, **{k: s[k] for k in (*CHOICES, "search", "revision")},
                 "native_prompts": s["native_prompts"].copy(),
                 "native_filter": self.native_filter if recent_filter else 0,
-                "native_suppressed": self.native_suppressed,
+                "native_suppressed": self.native_suppressed if recent_filter or not temporary else 0,
                 "keys": {k: bool(s["keys"].get(k)) for k in ("doubao", "gemini", "search")},
                 "online": self.live or online, "active": self.live or (online and self.busy),
-                "last_seen": self.last_seen, "applied_revision": self.applied,
+                "last_seen": self.last_seen, "applied_revision": applied,
                 "usage": rows, "today": date.isoformat(), "month": date.isoformat()[:7]}
 
     def update(self, patch):
@@ -139,21 +142,40 @@ class Store:
 
     def heartbeat(self, data):
         if not isinstance(data, dict) or set(data) - {
-                "active", "applied_revision", "native_filter", "native_suppressed"}:
+                "active", "applied_revision", "native_filter", "native_suppressed", "native_only"}:
+            raise ValueError
+        temporary = data.get("native_only", False)
+        if type(temporary) is not bool:
             raise ValueError
         mask, counter = data.get("native_filter", 0), data.get("native_suppressed", 0)
-        if (type(data.get("active")) is not bool or type(data.get("applied_revision")) is not int
+        if (type(data.get("applied_revision")) is not int
                 or type(mask) is not int or not 0 <= mask <= sum(NATIVE_BITS.values())
                 or type(counter) is not int or not 0 <= counter <= 2**53 - 1):
             raise ValueError
-        self.native_filter = mask
-        self.native_suppressed = counter
-        self.native_seen = time.monotonic()
-        self.last_seen = int(time.time())
-        self.busy = data["active"]
         s = self.settings
-        if 0 <= data["applied_revision"] <= s["revision"]:
-            self.applied = data["applied_revision"]
+        revision = data["applied_revision"]
+        now = time.monotonic()
+        recent = self.native_seen is not None and now - self.native_seen < 55
+        if temporary:
+            if ("active" in data or "native_filter" not in data or "native_suppressed" not in data
+                    or not 0 <= revision <= s["revision"]):
+                raise ValueError
+            # A live integrated client takes priority over a late sidecar packet.
+            accept_native = not recent or self.native_only_revision is not None
+        else:
+            if type(data.get("active")) is not bool:
+                raise ValueError
+            self.last_seen = int(time.time())
+            self.busy = data["active"]
+            if 0 <= revision <= s["revision"]:
+                self.applied = revision
+            # Legacy heartbeats must neither erase nor renew the sidecar's lease.
+            accept_native = "native_filter" in data or self.native_only_revision is None or not recent
+        if accept_native:
+            self.native_filter = mask
+            self.native_suppressed = counter
+            self.native_seen = now if "native_filter" in data else None
+            self.native_only_revision = revision if temporary else None
         return {"threshold": THRESHOLDS[s["sensitivity"]], "revision": s["revision"],
                 "native_prompts": s["native_prompts"].copy()}
 

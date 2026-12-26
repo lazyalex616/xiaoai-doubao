@@ -83,6 +83,18 @@ changed them. An opening syllable may escape and simultaneous audio can be atten
 this build where that behavior is acceptable. Killing the watchdog itself or a persistent mixer
 failure can prevent restoration. The stock firmware and its dialogue history are unchanged.
 
+Two optional targets are excluded from normal builds. `oh2p_prompt_transition` follows the previous
+client only during an in-place upgrade. It checks the old executable inode, exits on client replacement,
+and reports filter capabilities separately from the previous client's voice and wake state. Its heartbeat
+cannot mark a disconnected speaker as online. A normal boot uses the integrated filter directly.
+
+`oh2p_prompt_probe` is a foreground hardware fixture. It requires an idle speaker and four length-prefixed
+stereo 48 kHz signed 16-bit PCM buffers. It changes the real mixer and can play audible audio. Do not run
+it as a background task. For isolated Linux checks, compile its source and `src/app/native_wake_monitor.cpp`
+with `-DOH2P_HOST_SIM -Itests/prompt_fixture -Isrc`. This test uses a fake mixer and an ALSA null sink.
+It checks the timing of synthetic events, the PCM peaks before and after filtering, and the failure path.
+It does not measure the speaker or use the microphone.
+
 For offline tests use Python 3.12 with aiohttp and run
 `python -m unittest panel.test_server panel.test_doubao panel.test_gemini` from the repository root.
 The existing CMake host harness also contains the native control and wake-word tests.
