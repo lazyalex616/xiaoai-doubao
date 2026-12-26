@@ -22,6 +22,7 @@
 #include "config/config.hpp"
 #include "audio/aec_webrtc.hpp"
 #include "audio/subband_aec.hpp"
+#include "audio/led_control.hpp"
 #include "audio/ordinary_barge_capture.hpp"
 #include "audio/shadow_webrtc.hpp"
 #include "realtime/client.hpp"
@@ -200,6 +201,8 @@ class App {
   std::chrono::steady_clock::time_point full_aec_log_{};
   double full_aec_sq_{0};
   size_t full_aec_n_{0};
+  // Stock light ring via ledd (wake / listening / speaking, level-animated).
+  std::unique_ptr<audio::LedController> led_;
 
   std::unique_ptr<wakeup::Gate> gate_;
   std::unique_ptr<wakeup::Trigger> trigger_;
