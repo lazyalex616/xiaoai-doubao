@@ -932,7 +932,7 @@ App::~App() { Stop(); }
 
 bool App::Run() {
   if (!kws_only_) {
-    if (!volume_.Initialize()) kLog->warn("shared volume initialization failed");
+    if (cfg_.realtime.relay_origin.empty() && !volume_.Initialize()) kLog->warn("shared volume initialization failed");
     kLog->info("playback pcm={} gain={} shared_volume={}", cfg_.audio.output_device,
                cfg_.audio.playback_gain, audio::VolumeControl::Read());
   }
@@ -994,7 +994,41 @@ bool App::Run() {
   }
   kLog->info("app components started");
 
-  if (!kws_only_) {
+  if (!kws_only_ && !cfg_.realtime.relay_origin.empty()) {
+    relay_thread_ = std::thread([this] {
+      config::Memory target;
+      target.server_url = cfg_.realtime.relay_origin;
+      target.device_secret = cfg_.realtime.api_key;
+      auto heartbeat = memory::HttpsTransport(target, cfg_.realtime.preset.ca_file);
+      auto wake = cfg_.wakeup;
+      int applied = 0;
+      while (running_.load()) {
+        try {
+          const bool idle = gate_->step() == wakeup::Step::kIdle;
+          auto reply = heartbeat("/device/settings", {{"active", !idle}, {"applied_revision", applied}});
+          if (reply.status == 200 && idle && running_.load()) {
+            const int revision = reply.body.at("revision").get<int>();
+            const float threshold = reply.body.at("threshold").get<float>();
+            if (threshold == wake.kws_threshold) applied = revision;
+            else if ((threshold == 0.05f || threshold == 0.035f || threshold == 0.02f) &&
+                     gate_->step() == wakeup::Step::kIdle) {
+              auto next = wake;
+              next.kws_threshold = threshold;
+              auto engine = std::make_shared<wakeup::ZipformerKwsEngine>(next);
+              if (running_.load() && kws_listener_->ReplaceEngineIfIdle(std::move(engine))) {
+                wake = next;
+                applied = revision;
+                kLog->info("updated wake threshold={}", threshold);
+              }
+            }
+          }
+        } catch (...) { kLog->warn("relay wake settings pending"); }
+        std::unique_lock<std::mutex> lock(run_mu_);
+        run_cv_.wait_for(lock, std::chrono::seconds(15), [this] { return !running_.load(); });
+      }
+    });
+  }
+  if (!kws_only_ && cfg_.realtime.relay_origin.empty()) {
     std::thread([]() {
       try {
         const int rc = std::system("/usr/sbin/tts_play.sh '程序已启动' >/dev/null 2>&1");
@@ -1018,7 +1052,7 @@ bool App::Run() {
 
 void App::Stop() {
   if(stopping_.exchange(true))return;
-  if (!kws_only_ && running_.load()) (void)volume_.Snapshot();
+  if (!kws_only_ && cfg_.realtime.relay_origin.empty() && running_.load()) (void)volume_.Snapshot();
   kLog->info("app stopping");
   running_.store(false);
   kws_accepting_.store(false);
@@ -1026,6 +1060,7 @@ void App::Stop() {
   {std::lock_guard<std::mutex> lock(kws_queue_mu_);kws_consumer_stop_=true;}
   kws_queue_cv_.notify_all();
   run_cv_.notify_all();
+  if (relay_thread_.joinable()) relay_thread_.join();
 
   {
     std::lock_guard<std::mutex> lock(state_mu_);
@@ -1546,7 +1581,7 @@ void App::OnAsrFinal(const std::string& text) {
     gate_->SetUserTurnOpen(false);
     gate_->RefreshTimeout();
     const int direction = audio::VolumeControl::Command(text);
-    if (direction) {
+    if (direction && cfg_.realtime.relay_origin.empty()) {
       const bool applied = volume_.Adjust(direction);
       kLog->info("volume command direction={} applied={} shared_volume={}",
           direction, applied, audio::VolumeControl::Read());

@@ -111,6 +111,31 @@ int main() {
   assert(wakes == 0);
   listener.Close();
 
+  // Replacing the model must neither wake on a stale prefix nor take over a
+  // live conversation. Once idle, new frames go only to the new engine.
+  auto replacement = std::make_shared<FakeEngine>();
+  assert(!listener.ReplaceEngineIfIdle(replacement));
+  LocalListener replace_listener(cfg);
+  assert(!replace_listener.ReplaceEngineIfIdle(nullptr));
+  gate.Activate("active");
+  assert(!replace_listener.ReplaceEngineIfIdle(replacement));
+  replace_listener.AcceptPcm(silence);
+  assert(engine->strong_enabled && !replacement->strong_enabled);
+  gate.Disarm("test");
+  engine->Push("豆包");
+  replace_listener.AcceptPcm(silence);
+  replacement->SetExitWordsEnabled(true, true);
+  assert(replace_listener.ReplaceEngineIfIdle(replacement));
+  assert(!replacement->strong_enabled && !replacement->exit_enabled);
+  replacement->Push("豆包");
+  replace_listener.AcceptPcm(silence);
+  assert(wakes == 0);
+  replacement->Push("豆包豆包");
+  replace_listener.AcceptPcm(silence);
+  assert(wakes == 1);
+  replace_listener.Close();
+  assert(!replace_listener.ReplaceEngineIfIdle(engine));
+
   // Close's model Reset must wait until in-flight inference has finished.
   auto blocking_engine = std::make_shared<FakeEngine>();
   blocking_engine->Block();

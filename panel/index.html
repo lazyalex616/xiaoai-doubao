@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f4f6f4">
+  <meta name="referrer" content="no-referrer">
+  <title>小爱音箱 Pro · 家庭语音</title>
+  <link rel="stylesheet" href="panel.css">
+  <script src="panel.js" defer></script>
+</head>
+<body>
+  <header class="row shell mast">
+    <div class="row logo">
+      <svg class="logo-mark" viewBox="0 0 36 36" aria-hidden="true">
+        <rect width="36" height="36" rx="12" fill="currentColor"/>
+        <path d="M8 17v3m5-9v14m5-18v22m5-16v10m5-7v4" fill="none" stroke="#aff5c6" stroke-width="2.6" stroke-linecap="round"/>
+      </svg>
+      家庭语音
+    </div>
+    <div class="row meta">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0M12 19.5h.01"/></svg>
+      仅限内网
+      <button id="reload" class="icon-button" type="button" aria-label="刷新状态" title="刷新状态">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6M4 19v-6h6M20 11a8 8 0 0 0-14.2-4M4 13a8 8 0 0 0 14.2 4"/></svg>
+      </button>
+    </div>
+  </header>
+  <main class="shell">
+    <noscript>请开启 JavaScript 以使用音箱面板。</noscript>
+    <div id="alert" class="notice" role="alert" hidden></div>
+    <section class="hero" aria-labelledby="device-title">
+      <svg viewBox="0 0 550 234" class="speaker" aria-hidden="true">
+        <defs>
+          <linearGradient id="body">
+            <stop stop-color="#596467"/><stop offset=".04" stop-color="#a6adac"/><stop offset=".13" stop-color="#e4e5de"/>
+            <stop offset=".28" stop-color="#f7f7f1"/><stop offset=".6" stop-color="#dbdfd9"/><stop offset=".85" stop-color="#a0a9aa"/><stop offset="1" stop-color="#545e62"/>
+          </linearGradient>
+          <linearGradient id="lid" x1="0" y1="0" x2=".6" y2="1">
+            <stop stop-color="#fff"/><stop offset=".7" stop-color="#d6dedb"/><stop offset="1" stop-color="#b6c7c6"/>
+          </linearGradient>
+          <linearGradient id="ring"><stop stop-color="#57ecbf"/><stop offset=".5" stop-color="#f1ffed"/><stop offset="1" stop-color="#77ebfc"/></linearGradient>
+          <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".18"/><stop offset=".65" stop-color="#213332" stop-opacity="0"/><stop offset="1" stop-color="#112420" stop-opacity=".34"/></linearGradient>
+          <radialGradient id="shadow"><stop stop-color="#061412" stop-opacity=".95"/><stop offset="1" stop-color="#061412" stop-opacity="0"/></radialGradient>
+          <pattern id="mesh" width="4.2" height="4" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r=".8" fill="#172829" opacity=".6"/><circle cx="3.1" cy="3" r=".8" fill="#172829" opacity=".6"/>
+          </pattern>
+          <path id="case" d="M199 55Q199 43 213 41H377Q391 43 391 55V174Q391 196 372 200Q295 218 218 200Q199 196 199 174Z"/>
+        </defs>
+        <g fill="none" stroke="#a4fccc" stroke-width="1">
+          <ellipse cx="295" cy="162" rx="155" ry="65" opacity=".2"/><ellipse cx="295" cy="162" rx="204" ry="88" opacity=".15"/>
+          <ellipse cx="295" cy="162" rx="253" ry="111" opacity=".1"/><ellipse cx="295" cy="162" rx="302" ry="134" opacity=".06"/>
+        </g>
+        <ellipse cx="290" cy="199" rx="155" ry="31" fill="url(#shadow)"/>
+        <use href="#case" fill="url(#body)"/>
+        <use href="#case" fill="url(#mesh)"/>
+        <use href="#case" fill="url(#shade)"/>
+        <path d="M199 56Q199 47 209 43H381Q391 47 391 56V68C383 98 207 98 199 68Z" fill="url(#body)"/>
+        <ellipse cx="295" cy="55" rx="96" ry="27" fill="#39474a"/>
+        <ellipse cx="295" cy="53" rx="94" ry="26" fill="url(#lid)" stroke="url(#ring)" stroke-width="3"/>
+        <g fill="none" stroke="#758280" stroke-width="1.6" stroke-linecap="round">
+          <path d="M237 54h14m44-4v7m-6-3.5h12m34-4 8 8m0-8-8 8"/>
+        </g>
+        <g fill="#4e625f"><ellipse cx="295" cy="35" rx="1.6" ry=".8"/><ellipse cx="295" cy="72" rx="1.6" ry=".8"/></g>
+        <rect x="285" y="164" width="20" height="20" rx="6" fill="#e2e6df"/>
+        <path d="M289 178v-8h6q2 0 2 2v6m-4-5v5m7-8v8" stroke="#8a9796" stroke-width="1.7" fill="none"/>
+      </svg>
+      <div class="hero-copy">
+        <div class="row status" role="status"><span id="connection">连接中</span><span id="seen"></span></div>
+        <h1 id="device-title">小爱音箱 Pro</h1>
+        <div id="current">正在读取助手设置…</div>
+        <div class="wake">唤醒词<span>豆包豆包</span></div>
+      </div>
+    </section>
+
+    <div class="grid">
+      <section class="card settings" aria-labelledby="controls">
+        <h2 id="controls">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3m5 0h8M4 17h8m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>
+          助手设置
+        </h2>
+        <form autocomplete="off" id="settings">
+          <fieldset id="editor" disabled>
+            <fieldset class="providers">
+              <legend>语音助手</legend>
+              <div class="row">
+                <label class="provider">
+                  <input type="radio" name="provider" value="doubao">
+                  <svg viewBox="0 0 32 32" class="brand" aria-hidden="true">
+                    <rect x="1" y="2" width="30" height="28" rx="12" fill="#18816c"/>
+                    <path d="M8 15v2m4-6v10m4-13v16m4-13v10m4-6v2" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+                  </svg>
+                  <b>豆包</b><small id="doubao-model">Seeduplex 3.0</small>
+                </label>
+                <label class="provider">
+                  <input type="radio" name="provider" value="gemini">
+                  <svg viewBox="0 0 32 32" class="brand" aria-hidden="true">
+                    <defs><linearGradient id="spark" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#3d98f2"/><stop offset=".5" stop-color="#716ce6"/><stop offset="1" stop-color="#f48c9b"/></linearGradient></defs>
+                    <path d="M16 0Q18 14 32 16Q18 18 16 32Q14 18 0 16Q14 14 16 0" fill="url(#spark)"/>
+                  </svg>
+                  <b>Gemini</b><small id="gemini-model">Gemini Live</small>
+                </label>
+              </div>
+            </fieldset>
+            <p id="model" class="helper"></p>
+            <label class="row between voice" id="gemini-model-row" hidden>实时模型
+              <select id="gemini_model">
+                <option value="gemini-live-1">Gemini Live 1</option>
+                <option value="gemini-4-live">Gemini 4 Live</option>
+              </select>
+            </label>
+            <label class="row between voice" id="doubao-voice-row">豆包音色
+              <select id="doubao_voice">
+                <option value="default">沿用音箱设置</option>
+                <option value="vivi">Vivi · 活泼女声</option>
+                <option value="xiaohe">小何 · 甜美女声</option>
+                <option value="yunzhou">云舟 · 沉稳男声</option>
+                <option value="xiaotian">小天 · 磁性男声</option>
+              </select>
+            </label>
+            <label class="row between voice" id="gemini-voice-row" hidden>Gemini 音色
+              <select id="gemini_voice">
+                <option value="default">模型默认</option>
+                <option>Kore</option><option>Puck</option><option>Charon</option><option>Aoede</option>
+              </select>
+            </label>
+            <div class="section">
+              <label class="row between" for="search">联网搜索
+                <input type="checkbox" id="search" role="switch">
+              </label>
+              <label id="search-choice" class="row between" hidden>豆包搜索服务
+                <select id="search_type">
+                  <option value="default">默认服务</option>
+                  <option value="web_global_api">Global · 覆盖更广</option>
+                  <option value="web_custom_api">Custom · 响应更快</option>
+                </select>
+              </label>
+              <p id="search-note" class="helper"></p>
+            </div>
+            <fieldset class="section">
+              <div class="row between">
+                <span id="sensitivity-label">唤醒灵敏度</span>
+                <div role="radiogroup" aria-labelledby="sensitivity-label" class="segments">
+                  <label><input name="sensitivity" type="radio" value="normal"><span>标准</span></label>
+                  <label><input name="sensitivity" type="radio" value="high"><span>高</span></label>
+                  <label><input name="sensitivity" type="radio" value="max"><span>最高</span></label>
+                </div>
+              </div>
+              <p id="sensitivity-note" class="helper"></p>
+            </fieldset>
+            <details class="section" id="secrets">
+              <summary>
+                API 密钥 <span id="key-count"></span>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <p class="helper">密钥只可写入，留空保留原值。</p>
+              <label class="secret">豆包语音<span id="has-doubao"></span>
+                <input id="key-doubao" type="password" autocomplete="new-password" placeholder="输入新密钥" spellcheck="false">
+              </label>
+              <label class="secret">豆包搜索<span id="has-search"></span>
+                <input id="key-search" type="password" autocomplete="new-password" placeholder="输入新密钥" spellcheck="false">
+              </label>
+              <label class="secret">Gemini Live<span id="has-gemini"></span>
+                <input id="key-gemini" type="password" autocomplete="new-password" placeholder="输入新密钥" spellcheck="false">
+              </label>
+            </details>
+            <p class="notice" id="warning" role="alert" hidden></p>
+            <div class="row actions">
+              <span id="save-note" role="status">下次对话生效</span>
+              <button id="reset" type="button" hidden>撤销</button>
+              <button type="submit" id="save" disabled>保存设置</button>
+            </div>
+          </fieldset>
+        </form>
+      </section>
+
+      <section class="card usage" aria-labelledby="usage-heading">
+        <div class="row between">
+          <h2 id="usage-heading">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7m7 7V4m7 16V9" stroke-width="3"/></svg>
+            用量与费用
+          </h2>
+          <div class="segments" role="radiogroup" aria-label="统计周期">
+            <label><input type="radio" name="period" value="day"><span>今天</span></label>
+            <label><input type="radio" name="period" value="week"><span>近 7 天</span></label>
+            <label><input type="radio" name="period" value="month" checked><span>本月</span></label>
+          </div>
+        </div>
+        <div class="costs">
+          <div><span class="dot doubao"></span>豆包 <span class="denom">CNY</span><strong id="cost-doubao">—</strong></div>
+          <div><span class="dot gemini"></span>Gemini <span class="denom">USD</span><strong id="cost-gemini">—</strong></div>
+        </div>
+        <div class="row between chart-title">
+          <span>近 7 天对话时长</span><span id="peak"></span>
+        </div>
+        <div class="chart">
+          <div id="bars"></div>
+          <span id="empty">正在读取…</span>
+        </div>
+        <div id="day-detail" aria-live="polite"></div>
+        <dl>
+          <div><dt>对话次数</dt><dd id="sessions">—</dd></div>
+          <div><dt>对话时长</dt><dd id="duration">—</dd></div>
+          <div><dt>Token 总数</dt><dd id="tokens">—</dd></div>
+          <div><dt>搜索次数</dt><dd id="searches">—</dd></div>
+        </dl>
+        <p class="helper" id="billing">仅统计经本网关的对话，费用未扣赠金、不含搜索费。搜索只计平台明确上报的次数。</p>
+        <details class="examples">
+          <summary>能对音箱说什么 <span aria-hidden="true">⌄</span></summary>
+          <p>喊“豆包豆包”后，两个助手都能接收下面的指令。</p>
+          <p>“音量调到 30%”“暂停播放”“下一首”</p>
+          <p>“计时 5 分钟”“设个 7 点的闹钟”“现在是夜间模式吗”</p>
+          <p>“客厅灯亮度调到 60%”“把卧室灯色温调到 4000K”</p>
+          <p>闹钟只设下一次，按北京时间计算。灯光由小爱转交米家，无法在这里确认灯具状态。</p>
+        </details>
+        <p id="partial" class="notice" hidden></p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

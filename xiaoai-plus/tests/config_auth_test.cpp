@@ -54,8 +54,20 @@ int main() {
   assert(current.wakeup.kws_agc);
   assert(current.wakeup.s32_shift == 16);
   assert(current.wakeup.input_channel == -1);
-  assert(current.wakeup.kws_threshold == 0.10f);
+  assert(current.wakeup.kws_threshold == 0.035f);
   assert(current.wakeup.kws_num_threads==2);
+  Config relay = current;
+  relay.realtime.api_key = std::string(64, 'b');
+  relay.realtime.relay_origin = "https://192.168.1.2:18762";
+  relay.validate();
+  assert(relay.realtime.ws_url() == "wss://192.168.1.2:18762/device/live");
+  for (auto origin : {"http://192.168.1.2:18762", "https://example.com:18762",
+                      "https://192.168.1.2:18762/path", "https://8.8.8.8:18762"}) {
+    relay.realtime.relay_origin = origin;
+    bool bad = false;
+    try { relay.validate(); } catch (const std::runtime_error&) { bad = true; }
+    assert(bad);
+  }
   for(int threads:{0,-1}) {
     auto bad=current;bad.wakeup.kws_num_threads=threads;bool rejected=false;
     try{bad.validate();}catch(const std::runtime_error&){rejected=true;}assert(rejected);

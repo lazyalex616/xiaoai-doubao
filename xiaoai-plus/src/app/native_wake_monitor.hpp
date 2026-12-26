@@ -14,7 +14,8 @@ class NativeWakeMonitor {
  public:
   using Clock = std::chrono::steady_clock;
   explicit NativeWakeMonitor(std::function<void()> on_wake,
-                             std::string path = "/tmp/log/messages");
+                             std::string path = "/tmp/log/messages",
+                             std::chrono::milliseconds stale_after = std::chrono::seconds(45));
   ~NativeWakeMonitor();
   void Start();
   void Stop();
@@ -28,6 +29,7 @@ class NativeWakeMonitor {
   std::atomic<bool> stop_{false};
   std::thread thread_;
   mutable std::mutex mu_;
+  const std::chrono::milliseconds stale_after_;
   bool native_active_{false};
   Clock::time_point hold_until_{};
 };

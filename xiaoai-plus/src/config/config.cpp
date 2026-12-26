@@ -1,4 +1,5 @@
 #include "config/config.hpp"
+#include <arpa/inet.h>
 
 #include <algorithm>
 #include <cctype>
@@ -183,6 +184,7 @@ void SetIfPresent(const std::unordered_map<std::string, std::string>& kv, const 
 }  // namespace
 
 std::string Realtime::ws_url() const {
+  if (!relay_origin.empty()) return "wss://" + relay_origin.substr(8) + "/device/live";
   return protocol=="o2" && preset.ws_url=="wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue"
       ? "wss://openspeech.bytedance.com/api/v3/realtime/dialogue" : preset.ws_url;
 }
@@ -289,6 +291,18 @@ void Config::validate(bool memory_only) const {
       !realtime.secret_key.empty()) {
     throw std::runtime_error("legacy credentials are not supported by the Seeduplex client");
   }
+  if (!realtime.relay_origin.empty()) {
+    const auto& origin = realtime.relay_origin;
+    auto sep = origin.rfind(':');
+    in_addr addr{};
+    if (realtime.protocol != "v3" || memory.enabled || origin.rfind("https://", 0) != 0 ||
+        sep <= 8 || origin.substr(sep) != ":18762" ||
+        inet_pton(AF_INET, origin.substr(8, sep-8).c_str(), &addr) != 1 ||
+        (ntohl(addr.s_addr) >> 16) != 0xc0a8 ||
+        !realtime.websearch_api_key.empty() || realtime.api_key.size() != 64 ||
+        realtime.api_key.find_first_not_of("0123456789abcdef") != std::string::npos)
+      throw std::runtime_error("invalid private relay configuration");
+  }
   if (realtime.api_key.empty()) {
     throw std::runtime_error("realtime.api_key is required");
   }
@@ -302,6 +316,8 @@ Config load(const std::string& path, bool memory_only) {
 
     if (auto it = sections.find("realtime"); it != sections.end()) {
       const auto& kv = it->second;
+      SetIfPresent(kv, "relay_origin", &cfg.realtime.relay_origin);
+      if(!cfg.realtime.relay_origin.empty()) cfg.realtime.preset.ca_file = "relay.crt";
       SetIfPresent(kv, "protocol", &cfg.realtime.protocol);
       SetIfPresent(kv, "api_key", &cfg.realtime.api_key);
       SetIfPresent(kv, "app_id", &cfg.realtime.app_id);

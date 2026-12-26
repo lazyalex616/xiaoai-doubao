@@ -8,6 +8,16 @@
 #include "app/native_wake_monitor.hpp"
 
 int main() {
+  int expired_count = 0;
+  xiaoai_plus::app::NativeWakeMonitor expiry([&] { ++expired_count; }, "", std::chrono::milliseconds(10));
+  expiry.ObserveLine("wakeup.sh: asrstart");
+  assert(expiry.Blocked());
+  std::this_thread::sleep_for(std::chrono::milliseconds(25));
+  assert(!expiry.Blocked());
+  expiry.ObserveLine("wakeup.sh: asrend");
+  assert(!expiry.Blocked());
+  expiry.ObserveLine("wakeup.sh: asrstart");
+  assert(expired_count == 2 && expiry.Blocked());
   int wake_count = 0;
   xiaoai_plus::app::NativeWakeMonitor monitor([&] { ++wake_count; });
   assert(!monitor.Blocked());

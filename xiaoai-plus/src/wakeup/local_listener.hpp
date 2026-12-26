@@ -57,6 +57,9 @@ class LocalListener {
   // No Trigger/App effects. ordinary-on calls only on its single consumer.
   Decision AnalyzePcm(const std::vector<uint8_t>& chunk,
                      std::chrono::steady_clock::time_point birth);
+  // Construct the replacement off the audio thread. Swap only between idle
+  // frames, retaining the original engine if a session started meanwhile.
+  bool ReplaceEngineIfIdle(std::shared_ptr<IKwsEngine> engine);
   void Reset();
   void NoteAccepted();
   void Close();
@@ -65,6 +68,7 @@ class LocalListener {
   Config cfg_;
   DualWakeDecider decider_;
   std::mutex mu_;
+  void ResetStateLocked();
   bool UpdateExitWordsLocked(std::chrono::steady_clock::time_point now);
 
   std::chrono::steady_clock::time_point last_trigger_{};

@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -183,6 +184,8 @@ class Client {
   // late done beyond retention is UNKNOWN, never re-debited or output authority.
   BargeInController barge_;
   uint64_t barge_epoch_{0}, capture_generation_{0};
+  // One bounded native operation at a time. Joined after the socket reader stops.
+  std::future<void> native_action_;
   std::atomic<uint64_t> socket_generation_{0};
   // Serialize scoped output callbacks against cancellation. Recursive because
   // existing callbacks may synchronously query this Client.

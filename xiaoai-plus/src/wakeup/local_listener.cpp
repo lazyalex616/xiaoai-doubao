@@ -37,9 +37,9 @@ bool LocalListener::UpdateExitWordsLocked(std::chrono::steady_clock::time_point 
 
 LocalListener::Decision LocalListener::AnalyzePcm(const std::vector<uint8_t>& chunk,
     std::chrono::steady_clock::time_point birth) {
-  if (chunk.empty() || !cfg_.gate || !cfg_.trigger || !cfg_.kws_engine) return {};
+  if (chunk.empty() || !cfg_.gate || !cfg_.trigger) return {};
   std::lock_guard<std::mutex> lock(mu_);
-  if (closed_) return {};
+  if (closed_ || !cfg_.kws_engine) return {};
   const bool active = cfg_.gate->step() == Step::kActive;
   const bool allow_wake = !active ||
       (cfg_.allow_playback_interrupt && cfg_.gate->IsAiSpeaking());
@@ -107,13 +107,27 @@ void LocalListener::AcceptPcm(const std::vector<uint8_t>& chunk) {
 void LocalListener::NoteAccepted() {
   std::lock_guard<std::mutex> lock(mu_);last_trigger_=std::chrono::steady_clock::now();
 }
-void LocalListener::Reset() {
+bool LocalListener::ReplaceEngineIfIdle(std::shared_ptr<IKwsEngine> engine) {
+  if (!engine || !cfg_.gate) return false;
   std::lock_guard<std::mutex> lock(mu_);
-  if (closed_) return;
-  decider_.Reset();prefix_birth_ = {};
+  if (closed_ || cfg_.gate->step() != Step::kIdle) return false;
+  engine->SetExitWordsEnabled(false, false);
+  cfg_.kws_engine.swap(engine);  // Release the old model after unlocking.
+  ResetStateLocked();
+  return true;
+}
+
+void LocalListener::ResetStateLocked() {
+  decider_.Reset();prefix_birth_ = {};prefix_due_ = {};
   was_active_=false;was_ai_speaking_=false;was_exit_allowed_=false;
   exit_enabled_=false;strong_enabled_=false;
   active_since_={};ai_quiet_since_={};
+}
+
+void LocalListener::Reset() {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (closed_) return;
+  ResetStateLocked();
   cfg_.kws_engine->Reset();cfg_.kws_engine->SetExitWordsEnabled(false,false);
 }
 

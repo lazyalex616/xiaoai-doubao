@@ -23,3 +23,7 @@ __pycache__/
 xiaoai-plus/assets/tokens.txt
 
 .local/
+
+panel/state/
+panel/pylib/
+relay.key

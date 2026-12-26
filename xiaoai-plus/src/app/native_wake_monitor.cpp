@@ -5,8 +5,9 @@
 
 namespace xiaoai_plus::app {
 
-NativeWakeMonitor::NativeWakeMonitor(std::function<void()> on_wake, std::string path)
-    : on_wake_(std::move(on_wake)), path_(std::move(path)) {}
+NativeWakeMonitor::NativeWakeMonitor(std::function<void()> on_wake, std::string path,
+                                     std::chrono::milliseconds stale_after)
+    : on_wake_(std::move(on_wake)), path_(std::move(path)), stale_after_(stale_after) {}
 
 NativeWakeMonitor::~NativeWakeMonitor() { Stop(); }
 
@@ -22,7 +23,7 @@ void NativeWakeMonitor::Stop() {
 
 bool NativeWakeMonitor::Blocked() const {
   std::lock_guard<std::mutex> lock(mu_);
-  return native_active_ || Clock::now() < hold_until_;
+  return Clock::now() < hold_until_;
 }
 
 void NativeWakeMonitor::ObserveLine(const std::string& line) {
@@ -34,16 +35,17 @@ void NativeWakeMonitor::ObserveLine(const std::string& line) {
     bool first = false;
     {
       std::lock_guard<std::mutex> lock(mu_);
-      first = !native_active_;
+      first = !native_active_ || Clock::now() >= hold_until_;
       native_active_ = true;
-      hold_until_ = Clock::time_point::max();
+      // Log rotation or a dropped asrend must not disable local wake forever.
+      hold_until_ = Clock::now() + stale_after_;
     }
     if (first && on_wake_) on_wake_();
   } else if (line.find("wakeup.sh: asrend") != std::string::npos) {
     std::lock_guard<std::mutex> lock(mu_);
     if (native_active_) {
       native_active_ = false;
-      hold_until_ = Clock::now() + std::chrono::seconds(5);
+      if (Clock::now() < hold_until_) hold_until_ = Clock::now() + std::chrono::seconds(5);
     }
   }
 }

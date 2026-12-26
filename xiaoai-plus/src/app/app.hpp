@@ -246,6 +246,7 @@ class App {
   std::atomic<bool> stopping_{false};
   std::mutex run_mu_;
   std::condition_variable run_cv_;
+  std::thread relay_thread_;
   std::thread control_thread_;
   std::mutex control_mu_;
   std::condition_variable control_cv_;

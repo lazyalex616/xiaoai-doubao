@@ -33,6 +33,7 @@ struct Realtime {
   std::string access_token;
   std::string secret_key;
   // Seeduplex (protocol = v3) without the identity Service only.
+  std::string relay_origin;
   std::string websearch_api_key;  // empty: built-in web search off
   bool resume_dialog{false};      // resend the last session.id so the provider keeps context
   RealtimePreset preset;
@@ -64,7 +65,7 @@ inline Audio MakeTtsPlaybackAudio(Audio audio) {
 
 struct Wakeup {
   bool kws_agc{true};
-  float kws_threshold{0.10f};
+  float kws_threshold{0.035f};
   int kws_num_threads{2};
   float exit_playback_threshold{0.45f};
   int s32_shift{16};

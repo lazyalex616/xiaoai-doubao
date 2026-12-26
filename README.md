@@ -1,4 +1,59 @@
 # 小爱变豆包
+## Home assistant branch
+
+This branch keeps the upstream installer and adds an optional single-speaker LAN gateway in `panel/`.
+It integrates the stock ring, subband echo cancellation, spoken cues, Seeduplex search and session resumption.
+The device application and the gateway can be deployed separately. This integration requires no firmware change
+on an already provisioned OH2P. The rest of this README describes the upstream, direct-to-provider workflow.
+
+### Gateway
+
+Use the bundled Compose file from a private deployment directory, outside the checkout.
+
+- Set `LAN_IP` in `.env` to the NAS address on a trusted 192.168.x.0/24 network. Bindings are IPv4-only.
+  The console uses HTTP port 18761 without login. Anyone on that subnet can change settings.
+  Requests must use the literal address, and writes must be same-origin JSON. Do not publish either port.
+- Put the three runtime Python modules and the HTML, JS and CSS assets from `panel/` in `app/`.
+  Install `aiohttp==3.14.5` and its dependencies in `pylib/` for the container's Python 3.12 and architecture.
+- Provision `state/` for UID 10001, mode 0700. All credential files use mode 0600. Use a vault to supply a
+  unique 64-character lowercase hexadecimal token in `device` and the TLS pair in `relay.key` and `relay.crt`.
+  The dedicated certificate must include the literal LAN address as both a DNS and IP SAN for the embedded clients.
+- Seed `settings.json` in that directory with the object below. Supply keys through private runtime provisioning
+  or the console. The search credential is separate from the voice credential. Leave an unused key empty.
+
+```json
+{"revision":1,"provider":"doubao","search":false,"search_type":"default","sensitivity":"high","keys":{"doubao":"","search":"","gemini":""}}
+```
+
+The gateway connects to one provider per call. Changes to credentials, provider, model, search or voice apply on
+the next call. Doubao uses Seeduplex 3.0 (1.2.6.1). Gemini Live 1 and Gemini 4 Live use BidiGenerateContent.
+Only usage totals are persisted to SQLite. Cost is an estimate before credits and search fees. No audio or
+transcripts are stored on the gateway. A Gemini resumption handle is kept in memory for up to an hour.
+Provider availability and costs depend on the connected project. The gateway never sends audio to another
+provider on failure.
+
+### Existing OH2P client
+
+Install the rebuilt ARM executable and the public `relay.crt` beside the private `config.ini`. Keep the
+device's existing assets and persona. Under `[realtime]`, set `relay_origin` to `https://<NAS IPv4>:18762`,
+`protocol = v3`, `model = 1.2.6.1`, `resume_dialog = on`, and `api_key` to the device token. Remove cloud
+keys from the device config. Keep `[memory] enabled = off`. Under `[conversation]`, use
+`duplex_mode = full`, `echo_canceller = subband` and `smart_turn = off`. For local cues, use
+`[wakeup] spoken_cues = on` with a populated phrases directory and empty `say_hello`.
+Use `kws_threshold = 0.035`. Legacy per-line thresholds for the repeated Doubao phrase are ignored.
+The listener applies sensitivity changes while idle. Verify config with `--check-config -c config.ini`.
+The stock assistant retains its own voice, wake word and system behavior.
+
+Both providers share a bounded local command set. Native volume, playback, one-time alarms and timers
+use fixed ubus calls. Night mode and stock voice are read-only. Lights use constrained room, brightness
+and color temperature templates. A successful light command means the request was submitted to XiaoAi.
+The lamp state is unknown. Media skips only verify a playing state. No arbitrary shell or raw NLP tool
+is exposed. Only the relay mode enables these commands.
+
+For offline tests use Python 3.12 with aiohttp and run
+`python -m unittest panel.test_server panel.test_doubao panel.test_gemini` from the repository root.
+The existing CMake host harness also contains the native control and wake-word tests.
+
 
 把家里的小米小爱音箱 Pro，改成孩子的英语玩伴。
 

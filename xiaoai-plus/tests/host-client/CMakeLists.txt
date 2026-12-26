@@ -227,6 +227,10 @@ add_executable(player_completion_fence_test
 target_include_directories(player_completion_fence_test PRIVATE "${REPO}/src")
 target_link_libraries(player_completion_fence_test PRIVATE spdlog::spdlog Threads::Threads)
 
+add_executable(native_controls_offline_test ../native_controls_offline_test.cpp)
+target_include_directories(native_controls_offline_test PRIVATE "${REPO}/src")
+target_link_libraries(native_controls_offline_test PRIVATE nlohmann_json::nlohmann_json)
+
 enable_testing()
 get_property(host_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(t IN LISTS host_targets)
@@ -256,7 +260,7 @@ target_include_directories(memory_continuation_test PRIVATE "${REPO}/src")
 target_link_libraries(memory_continuation_test PRIVATE nlohmann_json::nlohmann_json Threads::Threads)
 add_test(NAME memory_continuation_test COMMAND memory_continuation_test)
 
-add_executable(memory_https_test ../memory_https_test.cpp "${REPO}/src/memory/http.cpp")
+add_executable(memory_https_test ../memory_https_test.cpp "${REPO}/src/memory/core.cpp" "${REPO}/src/memory/http.cpp")
 target_include_directories(memory_https_test PRIVATE "${REPO}/src")
 target_link_libraries(memory_https_test PRIVATE ixwebsocket::ixwebsocket nlohmann_json::nlohmann_json Threads::Threads OpenSSL::SSL OpenSSL::Crypto)
 add_executable(memory_legacy_health_probe "${REPO}/toolchain/memory-health-probe.cpp" "${REPO}/src/config/config.cpp")

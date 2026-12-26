@@ -1,5 +1,6 @@
 #include "wakeup/kws_zipformer.hpp"
 #include "wakeup/exit_echo_guard.hpp"
+#include "wakeup/keyword_threshold.hpp"
 
 #include <algorithm>
 #include <nlohmann/json.hpp>
@@ -66,7 +67,7 @@ KeywordSplit SplitKeywords(const std::string& path) {
       lines += line;
       ++out.exit_count;
     } else {
-      out.wake_lines += line;
+      out.wake_lines += WakeLineForSpotter(line);
       out.wake_lines += '\n';
       ++out.wake_count;
     }
