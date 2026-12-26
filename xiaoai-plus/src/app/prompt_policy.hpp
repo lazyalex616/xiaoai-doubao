@@ -38,6 +38,7 @@ class PromptPolicy {
 
   void Reset() {
     category_ = Unknown;
+    target_ = Target::Other;
     dialog_.clear();
     started_ = {};
     player_ = {};
@@ -45,7 +46,7 @@ class PromptPolicy {
     waiting_ = false;
   }
 
-  Decision Observe(View line, Clock::time_point now, unsigned speak) {
+  Decision Observe(View line, Clock::time_point now, unsigned speak, unsigned ack = 0) {
     const auto pns = Payload(line, "mipns-xiaomi");
     const auto media = Payload(line, "mediaplayer");
     const auto voice = Payload(line, "mico_aivs_lab");
@@ -87,7 +88,9 @@ class PromptPolicy {
           Recent(wake_,now,20000)) {
         const auto id = voice.substr(pos+10);
         if (ValidId(id)) {
-          category_ = Classify(voice.substr(recognizer.size(),end-recognizer.size()));
+          const auto request = voice.substr(recognizer.size(),end-recognizer.size());
+          category_ = Classify(request);
+          target_ = Requested(request);
           if (category_ != Unknown) {
             dialog_ = std::string(id);
             started_ = now;
@@ -100,13 +103,17 @@ class PromptPolicy {
     if (!Starts(voice,synth)) return {};
     const auto pos = voice.find(", .tts=");
     const Prompt kind = category_;
+    const auto target = target_;
     const bool match = pos == synth.size()+32 && !waiting_ && kind != Unknown &&
                        voice.substr(synth.size(),32) == dialog_ && Recent(started_,now,5500) &&
                        player_ >= started_ && Recent(player_,now,600);
     Reset();
     if (!match || (speak & kind)) return {Unknown,true};
     const auto response = voice.substr(pos+7);
-    if (response.size()>230 || !KnownReply(kind,response)) return {Unknown,true};
+    if (response.size()>230 || !KnownReply(kind,response) ||
+        !Consistent(kind,target,response) ||
+        ((ack & kind) && OneOf(response,{"好的","好的。","好的！","好的!","好的."})))
+      return {Unknown,true};
     waiting_ = true;
     return {kind, false, kind == AlarmVolume || kind == Volume ? 9500 : 5900};
   }
@@ -148,14 +155,17 @@ class PromptPolicy {
       for (View hint : {View("，小心强光刺眼哦"),View("，小心强光刺眼"),View("，记得休息眼睛哦"),
                         View("，记得休息眼睛"),View("，注意保护眼睛哦"),View("，注意保护眼睛")})
         if (Ends(text,hint)) {text.remove_suffix(hint.size());break;}
+      if ((kind == ColorTemp && Starts(text,"亮度")) ||
+          (kind == Brightness && Starts(text,"色温"))) return false;
       if (Starts(text,"色温") || Starts(text,"亮度")) text.remove_prefix(6);
       for (View prefix : {View("已经调到"),View("已调到"),View("已经调至"),View("已调至"),View("调到"),View("调至")})
         if (Starts(text,prefix)) {text.remove_prefix(prefix.size());break;}
       for (View suffix : {View("啦"),View("了"),View("哦")})
         if (Ends(text,suffix)) {text.remove_suffix(suffix.size());break;}
-      return OneOf(text,{"最高","最低","最大","最小","最亮","最暗","最冷","最暖"}) ||
-             (Ends(text,"%") && Number(text.substr(0,text.size()-1),100)) ||
-             (Ends(text,"K") && Number(text.substr(0,text.size()-1),10000)) ||
+      if (OneOf(text,{"最高","最低","最大","最小","最亮","最暗"})) return true;
+      if (kind == ColorTemp)
+        return OneOf(text,{"最冷","最暖"}) || (Ends(text,"K") && Number(text.substr(0,text.size()-1),10000));
+      return (Ends(text,"%") && Number(text.substr(0,text.size()-1),100)) ||
              (Starts(text,"百分之") && Number(text.substr(9),100));
     }
     std::string s(text);
@@ -210,6 +220,29 @@ class PromptPolicy {
   static bool ValidId(View id){
     return id.size()==32 && id.find_first_not_of("0123456789abcdefABCDEF")==View::npos;
   }
+  enum class Target { Other, High, Low, On, Off };
+  static Target Requested(View s) {
+    if (Any(s,{"最高","最大","最亮","最冷","100%","百分之百","百分之一百"})) return Target::High;
+    if (Any(s,{"最低","最小","最暗","最暖"})) return Target::Low;
+    if (Any(s,{"打开","开启","开灯","开一下"})) return Target::On;
+    if (Any(s,{"关掉","关闭","关灯","熄灯","关一下"})) return Target::Off;
+    return Target::Other;
+  }
+  static bool Consistent(Prompt kind, Target target, View response) {
+    if (kind == Lighting) {
+      if (Has(response,"开")) return target == Target::On;
+      if (Has(response,"关")) return target == Target::Off;
+    }
+    if (kind == Brightness || kind == ColorTemp) {
+      const auto result = Requested(response);
+      // At a limit only an explicit request for that endpoint is satisfied.
+      if (Has(response,"已经是")) return result != Target::Other && result == target;
+      if ((target == Target::High && result == Target::Low) ||
+          (target == Target::Low && result == Target::High)) return false;
+    }
+    return true;
+  }
+  Target target_ = Target::Other;
   Prompt category_ = Unknown;
   std::string dialog_;
   Clock::time_point started_{}, player_{}, wake_{};

@@ -153,27 +153,57 @@
                 <span id="native-heading">原生小爱播报</span>
                 <span id="native-count" hidden></span>
               </div>
-              <p class="helper" id="native-note">关闭后，音箱会在识别到这类成功提示或附加提醒时短暂静音。失败或无法判断的回复照常播放。</p>
+              <p class="helper" id="native-note">识别到操作成功时，默认只说“好的”。操作失败或结果不确定时，保留原厂播报。</p>
               <div class="native-list">
-                <label><span id="title-color_temp">灯光色温</span><small id="status-color_temp">未接入</small>
-                  <input type="checkbox" role="switch" data-native="color_temp" data-bit="1"
-                         aria-labelledby="title-color_temp" aria-describedby="status-color_temp" disabled>
+                <label>
+                  <span id="title-color_temp">灯光色温</span>
+                  <small id="status-color_temp">待确认</small>
+                  <select data-native="color_temp" data-bit="1"
+                          aria-labelledby="title-color_temp" aria-describedby="status-color_temp">
+                    <option value="ack">仅说“好的”</option>
+                    <option value="stock">原厂播报</option>
+                    <option value="mute">静音</option>
+                  </select>
                 </label>
-                <label><span id="title-brightness">灯光亮度</span><small id="status-brightness">未接入</small>
-                  <input type="checkbox" role="switch" data-native="brightness" data-bit="2"
-                         aria-labelledby="title-brightness" aria-describedby="status-brightness" disabled>
+                <label>
+                  <span id="title-brightness">灯光亮度</span>
+                  <small id="status-brightness">待确认</small>
+                  <select data-native="brightness" data-bit="2"
+                          aria-labelledby="title-brightness" aria-describedby="status-brightness">
+                    <option value="ack">仅说“好的”</option>
+                    <option value="stock">原厂播报</option>
+                    <option value="mute">静音</option>
+                  </select>
                 </label>
-                <label><span id="title-lighting">开灯与关灯</span><small id="status-lighting">未接入</small>
-                  <input type="checkbox" role="switch" data-native="lighting" data-bit="4"
-                         aria-labelledby="title-lighting" aria-describedby="status-lighting" disabled>
+                <label>
+                  <span id="title-lighting">开灯与关灯</span>
+                  <small id="status-lighting">待确认</small>
+                  <select data-native="lighting" data-bit="4"
+                          aria-labelledby="title-lighting" aria-describedby="status-lighting">
+                    <option value="ack">仅说“好的”</option>
+                    <option value="stock">原厂播报</option>
+                    <option value="mute">静音</option>
+                  </select>
                 </label>
-                <label><span id="title-volume">音箱音量</span><small id="status-volume">未接入</small>
-                  <input type="checkbox" role="switch" data-native="volume" data-bit="8"
-                         aria-labelledby="title-volume" aria-describedby="status-volume" disabled>
+                <label>
+                  <span id="title-volume">音箱音量</span>
+                  <small id="status-volume">待确认</small>
+                  <select data-native="volume" data-bit="8"
+                          aria-labelledby="title-volume" aria-describedby="status-volume">
+                    <option value="ack">仅说“好的”</option>
+                    <option value="stock">原厂播报</option>
+                    <option value="mute">静音</option>
+                  </select>
                 </label>
-                <label><span id="title-alarm_volume">闹钟音量</span><small id="status-alarm_volume">未接入</small>
-                  <input type="checkbox" role="switch" data-native="alarm_volume" data-bit="16"
-                         aria-labelledby="title-alarm_volume" aria-describedby="status-alarm_volume" disabled>
+                <label>
+                  <span id="title-alarm_volume">闹钟音量</span>
+                  <small id="status-alarm_volume">待确认</small>
+                  <select data-native="alarm_volume" data-bit="16"
+                          aria-labelledby="title-alarm_volume" aria-describedby="status-alarm_volume">
+                    <option value="ack">仅说“好的”</option>
+                    <option value="stock">原厂播报</option>
+                    <option value="mute">静音</option>
+                  </select>
                 </label>
               </div>
               <p class="helper" id="native-sync" role="status"></p>

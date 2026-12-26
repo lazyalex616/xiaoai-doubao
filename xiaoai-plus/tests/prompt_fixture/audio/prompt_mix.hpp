@@ -14,9 +14,11 @@ class PromptMix final {
     return active_=true;
   }
   bool Active() const { return active_; }
-  void End() {
+  static inline std::atomic<bool> restored{true};
+  bool End() {
     if (active_) ++ends;
     active_=false;
+    return restored;
   }
  private:
   bool active_=false;

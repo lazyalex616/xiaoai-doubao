@@ -78,25 +78,58 @@ static bool Fresh(const std::string& line) {
   return false;
 }
 
-void NativeWakeMonitor::Release() {
-  if (holding_) mix_.End();
-  holding_=Unknown;
-  confirm_by_={};
+void NativeWakeMonitor::CancelAck() {
+  pending_ = Unknown;
+  ack_.Cancel();
+}
+
+void NativeWakeMonitor::Release(bool finished) {
+  const bool started = confirm_by_ == Clock::time_point{};
+  if (holding_ && mix_.End() && finished && started && replace_) {
+    // Allow a second response segment or interruption to cancel the cue.
+    pending_ = holding_;
+    due_ = Clock::now() + std::chrono::milliseconds(180);
+  }
+  holding_ = Unknown;
+  replace_ = false;
+  confirm_by_ = {};
+}
+
+void NativeWakeMonitor::TickAck() {
+  if (ack_.Completed()) ++acknowledged_;
+  if (!pending_) return;
+  const auto now = Clock::now();
+  if (now < due_) return;
+  if (!holding_ && !stop_.load() && now - due_ < std::chrono::milliseconds(400) &&
+      (pending_ & (modes_.load() >> 5)) && !ack_.Begin()) ack_ready_.store(false);
+  pending_ = Unknown;
 }
 
 void NativeWakeMonitor::HandlePrompt(const std::string& line) {
   if (!capable_.load()) return;
   const auto now=Clock::now();
   const auto pns=PromptPolicy::Payload(line,"mipns-xiaomi");
-  const auto decision=policy_.Observe(line,now,speak_.load());
-  if (decision.release) Release();
+  const auto modes = modes_.load();
+  const auto decision = policy_.Observe(line, now, modes & All, modes >> 5);
+  const auto media = PromptPolicy::Payload(line, "mediaplayer");
+  const bool cleanup = media.substr(0, 19) == "clearTTSFile start,";
+  const bool start = pns.find("enter notify do play tts start!") != std::string_view::npos;
+  if ((decision.release && !cleanup) || decision.suppress || start ||
+      media.find("mi_play_url,url:") == 0) CancelAck();
+  if (decision.release) {
+    const bool finished = pns.find("enter notify do play tts finish!") != std::string_view::npos;
+    Release(finished && holding_ && Fresh(line));
+  }
+  const bool replace = (decision.suppress & (modes >> 5)) != 0;
   if (decision.suppress && !holding_ && Blocked() && Fresh(line) &&
-      !(speak_.load() & decision.suppress) && mix_.Begin(decision.duration_ms)) {
+      (!replace || (AckReady() && ack_.Available())) &&
+      modes == modes_.load() && mix_.Begin(decision.duration_ms)) {
+    replace_ = replace;
     holding_=decision.suppress;
     confirm_by_=now+std::chrono::milliseconds(440);
   }
-  if (holding_ && pns.find("enter notify do play tts start!")!=std::string_view::npos) {
-    if (confirm_by_==Clock::time_point{} || now>confirm_by_ || !mix_.Active()) {
+  if (holding_ && start) {
+    if (confirm_by_==Clock::time_point{} || now>confirm_by_ || !Fresh(line) || !mix_.Active()) {
       Release();
     } else {
       ++suppressed_;
@@ -113,10 +146,12 @@ void NativeWakeMonitor::Loop() {
   while (!stop_.load()) {
     auto now=Clock::now();
     if (enabled_.load() && now>=next_check && !holding_) {
+      ack_ready_.store(ack_.Available());
       capable_.store(mix_.Available());
       next_check=now+std::chrono::seconds(20);
     }
-    if (holding_ && ((holding_ & speak_.load()) || !mix_.Active() ||
+    if (holding_ && ((holding_ & modes_.load()) || !mix_.Active() ||
+        replace_ != bool(holding_ & (modes_.load() >> 5)) ||
         (confirm_by_!=Clock::time_point{} && now>confirm_by_))) Release();
     struct stat st {};
     if (stat(path_.c_str(), &st) == 0) {
@@ -128,6 +163,7 @@ void NativeWakeMonitor::Loop() {
         inode = st.st_ino;
         offset = 0;  // Inspect new lines written during rotation.
         Release();
+        CancelAck();
         policy_.Reset();
         partial.clear();
       } else if (st.st_size > offset) {
@@ -152,11 +188,17 @@ void NativeWakeMonitor::Loop() {
           }
         }
       }
+      if (!stop_.load()) TickAck();
+    } else {
+      Release();
+      CancelAck();
+      policy_.Reset();
     }
-    const bool quick=enabled_.load() && (holding_ || Blocked());
+    const bool quick=enabled_.load() && (holding_ || pending_ || Blocked());
     std::this_thread::sleep_for(std::chrono::milliseconds(quick ? 12 : 100));
   }
   Release();
+  CancelAck();
   capable_.store(false);
 }
 

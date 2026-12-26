@@ -1,7 +1,7 @@
 #ifdef NDEBUG
 #error Assertions required
 #endif
-#include "app/native_wake_monitor.hpp"
+#include "app/prompt_settings.hpp"
 
 #include <cassert>
 #include <cstdio>
@@ -83,6 +83,64 @@ int main() {
   append("alarmd[9]: ringing");
   wait([]{return Mix::ends==3;});
   assert(m.Suppressed()==1);
+  using Ack = audio::PromptAck;
+  const std::string start = "mipns-xiaomi[5]: [mipns::notify]:[W]enter notify do play tts start!";
+  const std::string finish = "mipns-xiaomi[5]: [mipns::notify]:[W]enter notify do play tts finish!";
+  const std::string cleanup = "mediaplayer[8]: clearTTSFile start,";
+  assert(m.AckReady() && !m.Acknowledged() && !Ack::plays);
+  app::ApplyPrompts(m, {{"native_reply_modes", {{"color_temp","ack"}}}});
+  attempt("好的。");
+  attempt("色温最低了，记得休息眼睛哦。另一台设备离线了。");
+  attempt("灯未响应。");
+  std::this_thread::sleep_for(70ms);
+  assert(Mix::begins == 3 && !Ack::plays);
+  auto complete = [&] {
+    auto before = Mix::ends.load();
+    attempt(good);
+    append(start);
+    append(finish);
+    wait([&]{return Mix::ends == before + 1;});
+    append(cleanup);
+  };
+  complete();
+  wait([&]{return m.Acknowledged() == 1;});
+  assert(Ack::plays == 1);
+  append(finish);
+  // A new native turn or another TTS segment cancels the pending confirmation.
+  for (const auto& event : {arm, std::string("alarmd[9]: ringing"),
+                             std::string("mediaplayer[8]: mi_play_url,url:music"),
+                             "mico_aivs_lab[6]: speech_synthesizer.dialog_id="+id+", .tts=部分操作失败"}) {
+    complete();
+    append(event);
+    std::this_thread::sleep_for(240ms);
+    assert(Ack::plays == 1);
+  }
+  Mix::restored = false;
+  complete();
+  std::this_thread::sleep_for(240ms);
+  Mix::restored = true;
+  assert(Ack::plays == 1);
+  complete();
+  m.SetPrompts(app::All);
+  std::this_thread::sleep_for(240ms);
+  assert(Ack::plays == 1);
+  auto before = Mix::begins.load();
+  m.SetPrompts(0,app::All);
+  Ack::available = false;
+  attempt(good);
+  std::this_thread::sleep_for(70ms);
+  assert(Mix::begins == before);
+  Ack::available = true;
+  attempt(good);
+  append(finish);  // No confirmed start.
+  wait([&]{return Mix::ends == before + 1;});
+  std::this_thread::sleep_for(240ms);
+  assert(Ack::plays == 1);
+  Ack::success = false;
+  complete();
+  wait([]{return Ack::plays == 2;});
+  std::this_thread::sleep_for(40ms);
+  assert(m.Acknowledged() == 1);
   m.Stop();
   unlink(path);
 }

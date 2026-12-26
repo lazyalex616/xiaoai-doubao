@@ -67,6 +67,25 @@ int main(int argc, char** argv) {
   const auto t=Time{}+50s;
   const auto final=rec+query+", .final=true, nlp=false, dialog_id="+id;
   const auto answer=out+id+", .tts="+reply;
+  auto replacement=[&](const std::string& request,const std::string& response) {
+    Policy policy;
+    policy.Observe(start,t,0,All);
+    policy.Observe(rec+request+", .final=true, nlp=false, dialog_id="+id,t+500ms,0,All);
+    policy.Observe(url,t+900ms,0,All);
+    return policy.Observe(out+id+", .tts="+response,t+980ms,0,All).suppress;
+  };
+  assert(replacement(query,reply)==ColorTemp);
+  assert(replacement("灯亮度调到最高","当前已经是最高了，不能再调啦。")==Brightness);
+  assert(replacement("灯亮度调高一点","当前已经是最高了，不能再调啦。")==Unknown);
+  assert(replacement("灯亮度调到最低","当前已经是最高了，不能再调啦。")==Unknown);
+  assert(replacement("灯亮度调到最低","色温最低了，记得休息眼睛哦。")==Unknown);
+  assert(replacement("打开卧室灯","灯已关闭。")==Unknown);
+  assert(replacement("打开卧室灯","灯已打开。")==Lighting);
+  assert(replacement("音量调小一点","好的,音量太小,会听不到小爱的声音，建议在百分之10以上")==Volume);
+  assert(replacement("闹钟音量调到百分之20","好的，闹钟音量调到百分之20")==AlarmVolume);
+  for (auto s:{"好的","好的。","好的！","灯没有响应。","部分操作成功。","已经是最暗了。",
+               "色温最低了，记得休息眼睛哦。","亮度已调至最高。","100%","好的，设备离线。"})
+    assert(replacement(query,s)==Unknown);
   for(int i=0;i<15;++i) {
     Policy p;
     auto run=[&](const std::string& line,auto dt){return p.Observe(line,t+dt,i==1?ColorTemp:Unknown);};

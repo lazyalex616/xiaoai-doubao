@@ -5,6 +5,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 #include <new>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -20,6 +21,11 @@ struct State {
   bool changed = false;
   bool fail_subscribe = false;
   bool fail_read = false;
+  bool no_readback = false;
+  bool mismatch_left = false;
+  bool mismatch_right = false;
+  bool exit_before_receipt = false;
+  bool bad_exit = false;
   int busy = 0;
   int fail_write = 0;
   int unrelated_fd = -1;
@@ -36,7 +42,10 @@ struct Fake {
     return !state->missing;
   }
   int Fd() const { return -1; }
-  void Close() { assert(!locked); }
+  bool Close() {
+    assert(!locked);
+    return !state->bad_exit;
+  }
   bool Lock() {
     assert(!locked);
     if (state->busy > 0) {
@@ -53,6 +62,12 @@ struct Fake {
   }
   bool Read(pm::Stereo& volume) {
     volume = state->volume;
+    if (state->writes == 2) {
+      if (state->exit_before_receipt) _exit(0);
+      if (state->no_readback) return false;
+      if (state->mismatch_left) ++volume.left;
+      if (state->mismatch_right) ++volume.right;
+    }
     return !state->fail_read;
   }
   bool Write(pm::Stereo volume) {
@@ -69,7 +84,16 @@ struct Fake {
     if (state->fail_subscribe) state->fail_write = 1;
     return !state->fail_subscribe;
   }
-  bool Changed() { return state->changed; }
+  bool Changed() {
+    // Simulate INFO notifications from the driver's LOCK/UNLOCK, including
+    // a possible VALUE change coalesced into that same event.
+    snd_ctl_event event{};
+    event.type = SNDRV_CTL_EVENT_ELEM;
+    event.data.elem.id.numid = 7;
+    event.data.elem.mask = SNDRV_CTL_EVENT_MASK_INFO;
+    if (state->changed) event.data.elem.mask |= SNDRV_CTL_EVENT_MASK_VALUE;
+    return pm::Softvol::Revokes(event, 7);
+  }
 };
 using Owner = pm::Owner<Fake>;
 
@@ -79,6 +103,14 @@ void Original() {
 }
 
 void TestLease() {
+  snd_ctl_event event{};
+  event.type = SNDRV_CTL_EVENT_ELEM;
+  event.data.elem.id.numid = 7;
+  event.data.elem.mask = SNDRV_CTL_EVENT_MASK_VALUE;
+  assert(pm::Softvol::Revokes(event, 7));
+  assert(!pm::Softvol::Revokes(event, 8));
+  event.data.elem.mask = SNDRV_CTL_EVENT_MASK_REMOVE;
+  assert(pm::Softvol::Revokes(event, 7));
   Fake mixer;
   pm::Lease<Fake> lease(mixer);
   state->busy = 1;
@@ -96,7 +128,7 @@ void TestLease() {
   *state = {};
   state->volume = {};
   assert(!lease.Mute());
-  lease.Restore();
+  assert(!lease.Restore());
   assert(!mixer.locked && state->writes == 0);
 
   *state = {};
@@ -104,20 +136,20 @@ void TestLease() {
   assert(!mixer.locked && state->volume.Silent());
   state->busy = 1;
   state->fail_write = 1;
-  lease.Restore();
-  lease.Restore();
+  assert(!lease.Restore());  // Recovery succeeded, but encountered errors.
+  assert(!lease.Restore());
   Original();
 
   *state = {};
   assert(lease.Mute());
   state->volume = {0, 33};  // Changed one channel without an event.
-  lease.Restore();
+  assert(!lease.Restore());
   assert(state->writes == 1 && state->volume.right == 33);
 
   *state = {};
   assert(lease.Mute());
   state->changed = true;  // External volume change, then muted again.
-  lease.Restore();
+  assert(!lease.Restore());
   assert(state->writes == 1 && state->volume.Silent());
   assert(!mixer.locked);
 }
@@ -133,16 +165,38 @@ void TestOwner() {
   assert(owner.Begin(3000) && owner.Active());
   assert(!owner.Begin(500));
   assert(state->volume.Silent());
-  owner.End();
-  owner.End();
+  assert(owner.End());
+  assert(!owner.End());
   assert(!owner.Active());
   Original();
+
+  for (auto fault : {&State::no_readback, &State::mismatch_left, &State::mismatch_right,
+                     &State::exit_before_receipt, &State::bad_exit}) {
+    *state = {};
+    state->*fault = true;
+    assert(owner.Begin(3000));
+    assert(!owner.End());
+    Original();  // A write alone does not prove success.
+  }
+
+  *state = {};
+  assert(owner.Begin(3000));
+  state->changed = true;
+  assert(!owner.End());
+  assert(state->volume.Silent() && state->writes == 1);
+
+  *state = {};
+  assert(owner.Begin(3000));
+  state->volume = {9, 22};
+  assert(!owner.End());
+  assert(state->volume.left == 9 && state->volume.right == 22 && state->writes == 1);
 
   *state = {};
   assert(owner.Begin(80));
   const auto limit = pm::Millis() + 2000;
   while (owner.Active() && pm::Millis() < limit) poll(nullptr, 0, 2);
   assert(!owner.Active());
+  assert(!owner.End());
   Original();
 }
 

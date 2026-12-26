@@ -133,11 +133,18 @@ int main() {
     }
 #endif
     MemoryFile events;
+#ifdef OH2P_HOST_SIM
+    MemoryFile ack_config, ack_tap;
+    ack_config.Put(std::string("</usr/share/alsa/alsa.conf>\n") +
+        "pcm.Playback { type file format \"raw\" file \"" + ack_tap.Path() +
+        "\" slave.pcm \"null\" }\n");
+    Require(!setenv("ALSA_CONFIG_PATH",ack_config.Path().c_str(),1),"ack sink");
+#endif
     app::NativeWakeMonitor watcher([]{},events.Path());
-    watcher.SetPrompts(0);
+    watcher.SetPrompts(0,app::All);
     watcher.Start();
     std::this_thread::sleep_for(220ms);
-    Require(watcher.Capabilities()==31,"not available");
+    Require(watcher.Capabilities()==31 && watcher.AckReady(),"not available");
     for(int j=0;j<4;++j) {
       Require(Same(before,Levels()),"unexpected change");
       const std::string id(32,'a'+j);
@@ -163,8 +170,28 @@ int main() {
       int peak=Play(pcm[j],true);
       auto last=Levels();
       events.Log(notify+"finish!");
-      std::this_thread::sleep_for(85ms);
+      std::this_thread::sleep_for(60ms);
+      events.Log("mediaplayer[9]: clearTTSFile start,");
       auto restored=Levels();
+      auto expected=static_cast<unsigned>(std::min(3,j+1));
+      for(int step=0;step<120 && watcher.Acknowledged()<expected;++step)
+        std::this_thread::sleep_for(15ms);
+      if (j==3) std::this_thread::sleep_for(350ms);
+      Require(watcher.Acknowledged()==expected,"confirmation count");
+      std::cout<<" acknowledged="<<watcher.Acknowledged();
+#ifdef OH2P_HOST_SIM
+      auto length=lseek(ack_tap.fd,0,SEEK_END);
+      if (j<3) {
+        Require(length>=30720 && length<=35000,"confirmation size");
+        std::vector<int16_t> cue(length/2);
+        Require(pread(ack_tap.fd,cue.data(),length,0)==length,"confirmation tap");
+        int cue_peak=0;
+        for (int sample:cue) cue_peak=std::max(cue_peak,std::abs(sample));
+        std::cout<<" cue_peak="<<cue_peak;
+        Require(cue_peak>0,"silent confirmation");
+        Require(!ftruncate(ack_tap.fd,0),"reset tap");
+      } else Require(length==0,"unexpected confirmation");
+#endif
       std::cout<<" playing_end="<<last.left<<","<<last.right<<" after="<<restored.left<<","<<restored.right
                <<" matched="<<watcher.Suppressed()<<std::endl;
       Require(Same(restored,before),"restore check");

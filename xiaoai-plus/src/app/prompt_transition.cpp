@@ -1,5 +1,6 @@
 // One transient upgrade component. It cannot start an assistant or outlive
 // the old client. The installed full client uses the same NativeWakeMonitor.
+#include "app/prompt_settings.hpp"
 #include "app/native_wake_monitor.hpp"
 #include "config/config.hpp"
 #include "memory/service.hpp"
@@ -56,16 +57,11 @@ int main(int argc,char** argv) {
       if(std::chrono::steady_clock::now()>=deadline) {
         try {
           auto reply=heartbeat("/device/settings",{{"native_only",true},{"applied_revision",applied},
-            {"native_filter",monitor.Capabilities()},{"native_suppressed",monitor.Suppressed()}});
+            {"native_filter",monitor.Capabilities()},{"native_ack",monitor.AckReady()},
+            {"native_acknowledged",monitor.Acknowledged()},{"native_suppressed",monitor.Suppressed()}});
           if(reply.status==200 && !monitor.Blocked()) {
-            unsigned speak=0;
-            const auto& prefs=reply.body.at("native_prompts");
             const auto revision=reply.body.at("revision").get<int>();
-            for(auto entry:{std::pair<const char*,app::Prompt>{"color_temp",app::ColorTemp},
-                {"brightness",app::Brightness},{"lighting",app::Lighting},{"volume",app::Volume},
-                {"alarm_volume",app::AlarmVolume}})
-              if(prefs.at(entry.first).get<bool>())speak|=entry.second;
-            monitor.SetPrompts(speak);
+            app::ApplyPrompts(monitor, reply.body);
             applied=revision;
           }
         } catch(...) { /* Keep last settings on a transient outage. */ }

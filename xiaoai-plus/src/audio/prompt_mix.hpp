@@ -44,9 +44,10 @@ class Softvol {
     return true;
   }
 
-  void Close() noexcept {
-    if (fd_ >= 0) close(fd_);
+  bool Close() noexcept {
+    const int fd = fd_;
     fd_ = -1;
+    return fd >= 0 && close(fd) == 0;
   }
   int Fd() const noexcept { return fd_; }
   bool Lock() noexcept { return Control(SNDRV_CTL_IOCTL_ELEM_LOCK, &id_); }
@@ -70,16 +71,23 @@ class Softvol {
     return Control(SNDRV_CTL_IOCTL_ELEM_WRITE, &element);
   }
 
-  // A change away from zero and back also revokes the lease. Unrelated
-  // controls on card 0 do not. Never assume ownership after an event error.
+  // Some drivers notify INFO on our own LOCK/UNLOCK. Only a pure INFO
+  // notification is harmless. VALUE|INFO may include a change back to zero.
+  static bool Revokes(const snd_ctl_event& event, unsigned numid) noexcept {
+    if (event.type != SNDRV_CTL_EVENT_ELEM) return true;
+    return event.data.elem.id.numid == numid &&
+           event.data.elem.mask != SNDRV_CTL_EVENT_MASK_INFO;
+  }
+
+  // Unrelated controls on card 0 do not revoke the lease. Never assume
+  // ownership after an event error.
   bool Changed() noexcept {
     for (int i = 0; i < 64; ++i) {
       snd_ctl_event event{};
       const auto n = read(fd_, &event, sizeof(event));
       if (n < 0 && errno == EAGAIN) return false;
       if (n < 0 && errno == EINTR) continue;
-      if (n != static_cast<ssize_t>(sizeof(event)) || event.type != SNDRV_CTL_EVENT_ELEM ||
-          event.data.elem.id.numid == id_.numid) return true;
+      if (n != static_cast<ssize_t>(sizeof(event)) || Revokes(event, id_.numid)) return true;
     }
     return true;
   }
@@ -131,16 +139,26 @@ class Lease {
     return owns_;
   }
 
-  void Restore() noexcept {
+  bool Restore() noexcept {
     for (int attempt = 0; attempt < 4 && owns_; ++attempt) {
       if (attempt) (void)poll(nullptr, 0, 2);
       if (!mixer_.Lock()) continue;
       Stereo actual;
       if (Observe() && mixer_.Read(actual)) {
-        if (!actual.Silent() || mixer_.Write(original_)) owns_ = false;
+        if (!actual.Silent()) {
+          owns_ = false;
+        } else if (mixer_.Write(original_)) {
+          // Do not write again on a failed readback. The control may already
+          // have changed, and our own WRITE can now generate a VALUE event.
+          owns_ = false;
+          const bool verified = mixer_.Read(actual) && actual.left == original_.left &&
+                                actual.right == original_.right;
+          return mixer_.Unlock() && verified && attempt == 0;
+        }
       }
-      mixer_.Unlock();
+      if (!mixer_.Unlock()) break;
     }
+    return false;
   }
 
  private:
@@ -189,14 +207,15 @@ inline bool CloseInherited(int stop, int ready) noexcept {
 // This process is both the only writer and the watchdog. A crash in the
 // caller, even between the mute and the acknowledgement, closes its pipe.
 template<class Mixer>
-inline void Watch(Mixer& mixer, int stop, int ready, pid_t parent, std::int64_t until) noexcept {
+inline bool Watch(Mixer& mixer, int stop, int ready, pid_t parent, std::int64_t until) noexcept {
   sigset_t blocked;
-  if (sigfillset(&blocked) || sigprocmask(SIG_BLOCK, &blocked, nullptr)) return;
-  if (!CloseInherited(stop, ready) || !ParentPresent(stop, parent) || !mixer.Open()) return;
+  if (sigfillset(&blocked) || sigprocmask(SIG_BLOCK, &blocked, nullptr)) return false;
+  if (!CloseInherited(stop, ready) || !ParentPresent(stop, parent) || !mixer.Open()) return false;
   Lease<Mixer> lease(mixer);
   const auto now = Millis();
   if (now >= 0 && now < until && ParentPresent(stop, parent) && lease.Mute()) {
     const char ack = 1;
+    bool released = false;
     if (write(ready, &ack, 1) == 1) {
       while (lease.Observe() && getppid() == parent) {
         const auto t = Millis();
@@ -206,12 +225,23 @@ inline void Watch(Mixer& mixer, int stop, int ready, pid_t parent, std::int64_t 
         const int ms = until - t > 25 ? 25 : static_cast<int>(until - t);
         pollfd fds[] = {{stop, POLLIN, 0}, {mixer.Fd(), POLLIN, 0}};
         const int rc = poll(fds, 2, ms);
-        if (rc < 0 || fds[0].revents || (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL))) break;
+        if (rc < 0 || (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL))) break;
+        if (fds[0].revents) {
+          char byte;
+          released = fds[0].revents == POLLHUP && read(stop, &byte, 1) == 0 &&
+                     getppid() == parent;
+          break;
+        }
       }
     }
-    lease.Restore();
+    const bool restored = lease.Restore();
+    const auto done = Millis();
+    if (released && restored && done >= now && done < until && getppid() == parent) {
+      const char receipt = 2;
+      (void)write(ready, &receipt, 1);
+    }
   }
-  mixer.Close();
+  return mixer.Close();
 }
 
 template<class Mixer>
@@ -247,8 +277,7 @@ class Owner {
     pid_ = fork();
     if (pid_ == 0) {
       close(stop[1]); close(ready[0]);
-      Watch(mixer, stop[0], ready[1], parent, start + max_ms);
-      _exit(0);
+      _exit(Watch(mixer, stop[0], ready[1], parent, start + max_ms) ? 0 : 1);
     }
     close(stop[0]); close(ready[1]);
     if (pid_ < 0) {
@@ -256,12 +285,13 @@ class Owner {
       return false;
     }
     stop_ = stop[1];
+    until_ = start + max_ms;
     pollfd p{ready[0], POLLIN, 0};
     char ack = 0;
     const int delay = max_ms < 20 ? max_ms : 20;
     const bool armed = poll(&p, 1, delay) > 0 && (p.revents & POLLIN) &&
                        read(ready[0], &ack, 1) == 1 && ack == 1;
-    close(ready[0]);
+    receipt_ = ready[0];
     if (!armed) End();
     return armed && Active();
   }
@@ -272,26 +302,52 @@ class Owner {
     if (r == pid_ || (r < 0 && errno == ECHILD)) {
       pid_ = -1;
       ClosePipe();
+      CloseReceipt();
     }
     return stop_ >= 0;
   }
 
-  void End() noexcept {
-    ClosePipe();
+  bool End() noexcept {
+    const auto start = Millis();
+    bool normal = ClosePipe();
+    bool complete = false;
     // Never kill the recovery worker. It owns the only saved volume.
-    for (int i = 0; pid_ > 0 && i < 12; ++i) {
-      (void)Active();
-      if (pid_ > 0) (void)poll(nullptr, 0, 1);
+    for (int i = 0; pid_ > 0 && i <= 12; ++i) {
+      int status = 0;
+      const auto r = waitpid(pid_, &status, WNOHANG);
+      if (r == pid_) {
+        pid_ = -1;
+        complete = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        break;
+      }
+      if (r < 0) {
+        normal = false;
+        if (errno == ECHILD) { pid_ = -1; break; }
+      }
+      if (i < 12 && poll(nullptr, 0, 1) < 0) normal = false;
     }
-    (void)Active();
+    char reply[2]{};
+    const auto done = Millis();
+    const bool ok = normal && complete && start >= 0 && done >= start &&
+                    done - start <= 12 && done < until_ && receipt_ >= 0 &&
+                    read(receipt_, reply, sizeof(reply)) == 1 && reply[0] == 2;
+    CloseReceipt();
+    return ok;
   }
 
  private:
-  void ClosePipe() noexcept {
-    if (stop_ >= 0) close(stop_);
+  bool ClosePipe() noexcept {
+    const int fd = stop_;
     stop_ = -1;
+    return fd >= 0 && close(fd) == 0;
+  }
+  void CloseReceipt() noexcept {
+    if (receipt_ >= 0) close(receipt_);
+    receipt_ = -1;
   }
   int stop_ = -1;
+  int receipt_ = -1;
+  std::int64_t until_ = 0;
   pid_t pid_ = -1;
 };
 }  // namespace prompt_mix

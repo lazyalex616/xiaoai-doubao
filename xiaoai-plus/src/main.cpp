@@ -1,3 +1,4 @@
+#include "audio/prompt_ack.hpp"
 #include <csignal>
 #include <atomic>
 #include <chrono>
@@ -118,6 +119,8 @@ int main(int argc, char** argv) {
     }
     if (check_config) {
       std::cout << "config valid" << std::endl;
+      std::cout << "local acknowledgement clip "
+                << (xiaoai_plus::audio::PromptAck::Available() ? "ready" : "unavailable") << std::endl;
       return 0;
     }
     xiaoai_plus::app::App app(cfg, kws_only, trial_once, kws_diagnostics,

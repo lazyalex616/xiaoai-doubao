@@ -11,6 +11,8 @@ from aiohttp.test_utils import make_mocked_request
 from .server import NATIVE_BITS, Store, allowed, application
 
 QUIET = dict.fromkeys(("color_temp", "brightness", "lighting", "volume", "alarm_volume"), False)
+ACK = dict.fromkeys(QUIET, "ack")
+STOCK_FALLBACK = dict.fromkeys(QUIET, True)
 
 
 class PanelTests(unittest.IsolatedAsyncioTestCase):
@@ -27,6 +29,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.store = Store(self.root)
         self.settings.update(gemini_model="gemini-live-1", gemini_voice="default", doubao_voice="default")
         self.settings["native_prompts"] = QUIET.copy()
+        self.settings["native_reply_modes"] = ACK.copy()
         self.addCleanup(self.store.db.close)
         self.ip = "192.168.1.6"
         self.net = ipaddress.ip_network("192.168.1.0/24")
@@ -81,7 +84,8 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
     def test_heartbeat_and_counters(self):
         self.assertFalse(self.store.state()["online"])
         self.assertEqual(self.store.heartbeat({"active": False, "applied_revision": 1}),
-                         {"threshold": .035, "revision": 1, "native_prompts": QUIET})
+                         {"threshold": .035, "revision": 1, "native_prompts": STOCK_FALLBACK,
+                          "native_reply_modes": ACK})
         self.assertTrue(self.store.state()["online"])
         self.store.record("doubao", {"seconds": 12, "tokens": 4, "cost_cny": .012})
         self.store.record("doubao", {"sessions": 1})
@@ -110,10 +114,11 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.status, 200)
         self.assertEqual(r.headers["Cache-Control"], "no-store")
         r = await self.post(True, "/device/settings", "", {"active": False, "applied_revision": 1}, self.device)
-        self.assertEqual(json.loads(r.body), {"threshold": .02, "revision": 2, "native_prompts": QUIET})
+        self.assertEqual(json.loads(r.body), {"threshold": .02, "revision": 2,
+                                              "native_prompts": STOCK_FALLBACK, "native_reply_modes": ACK})
         self.assertEqual(self.store.applied, 1)
 
-    def test_old_settings_quiet_defaults_partial_edits_and_reload(self):
+    def test_old_settings_defaults_partial_edits_and_reload(self):
         self.assertEqual(self.store.state()["native_prompts"], QUIET)
         self.assertNotIn("native_prompts", json.loads((self.root/"settings.json").read_text()))
         self.store.update({"revision": 1, "native_prompts": {"brightness": True, "volume": True}})
@@ -123,6 +128,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             self.store.update({"revision": 3, "native_prompts": {"volume": False}})
         state = self.store.state()
         self.assertEqual(state["native_prompts"], {**QUIET, "volume": True})
+        self.assertEqual(state["native_reply_modes"], {**ACK, "brightness": "mute", "volume": "stock"})
         self.assertEqual(self.store.settings["keys"], self.settings["keys"])
         self.assertEqual(state["provider"], self.settings["provider"])
         self.store.heartbeat({"active": False, "applied_revision": 4,
@@ -156,7 +162,8 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             await self.post(True, "/device/settings", "", report)
         result = await self.post(True, "/device/settings", "", report, self.device)
         self.assertEqual(json.loads(result.body),
-                         {"revision": 1, "threshold": .035, "native_prompts": QUIET})
+                         {"revision": 1, "threshold": .035, "native_prompts": STOCK_FALLBACK,
+                          "native_reply_modes": ACK})
         state = self.store.state()
         self.assertFalse(state["online"] or state["active"])
         self.assertIsNone(state["last_seen"])
@@ -224,7 +231,8 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         heartbeat = {"active": False, "applied_revision": 1, "native_filter": 16, "native_suppressed": 7}
         response = await self.post(True, "/device/settings", "", heartbeat, self.device)
         self.assertEqual(json.loads(response.body), {"revision": 2, "threshold": .035,
-                                                    "native_prompts": state["native_prompts"]})
+                                                    "native_reply_modes": {**ACK, "alarm_volume": "stock"},
+                                                    "native_prompts": STOCK_FALLBACK})
         app = application(self.store, self.ip, self.net)
         app.freeze()
         request = make_mocked_request("GET", "/api/state", headers={"Host": self.ip + ":18761"},
@@ -234,6 +242,65 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(public["native_suppressed"], 7)
         self.assertEqual(public["applied_revision"], 1)
         self.assertEqual(public["native_prompts"], state["native_prompts"])
+
+    def test_legacy_false_migrates_to_ack_true_to_stock_and_new_mode_takes_priority(self):
+        old = json.loads((self.root/"settings.json").read_text())
+        old["native_prompts"] = {"color_temp": False, "brightness": True, "volume": False}
+        old["native_reply_modes"] = {"volume": "mute"}
+        (self.root/"settings.json").write_text(json.dumps(old))
+        store = Store(self.root)
+        self.addCleanup(store.db.close)
+        self.assertEqual(store.state()["native_reply_modes"], {**ACK, "brightness": "stock", "volume": "mute"})
+        self.assertEqual(json.loads((self.root/"settings.json").read_text()), old)
+        store.update({"revision": 1, "native_reply_modes": {"lighting": "mute"}})
+        new = json.loads((self.root/"settings.json").read_text())
+        self.assertEqual(new["native_reply_modes"],
+                         {**ACK, "brightness": "stock", "volume": "mute", "lighting": "mute"})
+        self.assertEqual(new["keys"], old["keys"])
+        self.assertEqual(new["provider"], old["provider"])
+
+    async def test_presets_and_native_legacy_fallback(self):
+        edit = {"revision": 1, "native_reply_modes": {"volume": "stock", "alarm_volume": "mute"}}
+        update = await self.post(False, "/api/settings", "http://" + self.ip + ":18761", edit)
+        self.assertEqual(update.status, 200)
+        modes = {**ACK, "volume": "stock", "alarm_volume": "mute"}
+        self.assertEqual(json.loads(update.body)["native_reply_modes"], modes)
+        original = {"active": False, "applied_revision": 2}
+        self.store.heartbeat(original)
+        report = {"native_only": True, "native_filter": 31, "native_suppressed": 8, "applied_revision": 2}
+        for extra in ({}, {"native_ack": False}, {"native_ack": True, "native_acknowledged": 6}):
+            response = await self.post(True, "/device/settings", "", {**report, **extra}, self.device)
+            self.assertEqual(response.status, 200)
+            packet = json.loads(response.body)
+            self.assertEqual(packet["native_reply_modes"], modes)
+            fallback = not extra.get("native_ack", False)
+            self.assertEqual(packet["native_prompts"],
+                             {**dict.fromkeys(ACK, fallback), "volume": True, "alarm_volume": False})
+            legacy = self.store.heartbeat(original)
+            self.assertEqual(legacy["native_prompts"], {**STOCK_FALLBACK, "alarm_volume": False})
+            state = self.store.state()
+            self.assertEqual(state["native_ack"], not fallback)
+            self.assertEqual(state["native_acknowledged"], extra.get("native_acknowledged", 0))
+        self.store.native_seen -= 56
+        self.assertFalse(self.store.state()["native_ack"])
+        self.assertEqual(self.store.state()["native_acknowledged"], 0)
+        self.store.heartbeat({**original, "native_filter": 8, "native_ack": True, "native_acknowledged": 2})
+        self.assertTrue(self.store.state()["native_ack"])
+        self.assertEqual(self.store.state()["native_acknowledged"], 2)
+        self.assertNotIn("native_acknowledged", json.loads((self.root/"settings.json").read_text()))
+
+    def test_invalid_modes_and_telemetry_are_rejected(self):
+        for modes in (1, None, [], {"bogus": "ack"}, {"volume": "yes"}, {"color_temp": False}):
+            with self.assertRaises(ValueError):
+                self.store.update({"revision": 1, "native_reply_modes": modes})
+        with self.assertRaises(ValueError):
+            self.store.update({"revision": 1, "native_reply_modes": ACK, "native_prompts": QUIET})
+        for extra in ({"native_ack": 1}, {"native_ack": "true"}, {"native_acknowledged": -1},
+                      {"native_acknowledged": True}, {"native_acknowledged": "abc"}):
+            with self.assertRaises(ValueError):
+                self.store.heartbeat({"active": False, "applied_revision": 1, "native_filter": 7, **extra})
+        self.assertIsNone(self.store.last_seen)
+        self.assertEqual(self.settings, self.store.settings)
 
     async def test_reject_bad_prompts_or_heartbeat_text_before_any_mutation(self):
         origin = "http://" + self.ip + ":18761"

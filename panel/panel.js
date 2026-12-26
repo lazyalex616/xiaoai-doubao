@@ -8,8 +8,9 @@ const showMessage = (id, value) => {
 };
 const selected = name => document.querySelector('input[name="' + name + '"]:checked')?.value;
 const keyNames = ["doubao", "search", "gemini"];
-const nativeSwitches = [...document.querySelectorAll("input[data-native]")];
-const nativeValue = input => state.native_prompts?.[input.dataset.native] === true;
+const nativeSelects = [...document.querySelectorAll("select[data-native]")];
+const nativeValue = input => state.native_reply_modes?.[input.dataset.native] ??
+  (state.native_prompts?.[input.dataset.native] === true ? "stock" : "ack");
 const names = {doubao: "豆包", gemini: "Gemini Live"};
 const sensitivityNotes = {
   normal: "阈值 0.05，适合环境较吵、容易误唤醒时使用。",
@@ -52,7 +53,7 @@ function useLatest() {
   }
   el("search").checked = state.search;
   el("search_type").value = state.search_type;
-  for (const input of nativeSwitches) input.checked = nativeValue(input);
+  for (const input of nativeSelects) input.value = nativeValue(input);
   for (const field of ["gemini_model", "doubao_voice", "gemini_voice"]) el(field).value = state[field];
   for (const key of keyNames) el("key-" + key).value = "";
   showMessage("warning", "");
@@ -70,9 +71,9 @@ function changes() {
     doubao_voice: el("doubao_voice").value
   };
   const patch = Object.fromEntries(Object.entries(values).filter(([name, value]) => state[name] !== value));
-  const prompts = nativeSwitches.filter(input => input.checked !== nativeValue(input));
+  const prompts = nativeSelects.filter(input => input.value !== nativeValue(input));
   if (prompts.length) {
-    patch.native_prompts = Object.fromEntries(prompts.map(input => [input.dataset.native, input.checked]));
+    patch.native_reply_modes = Object.fromEntries(prompts.map(input => [input.dataset.native, input.value]));
   }
   return patch;
 }
@@ -83,27 +84,32 @@ function modified() {
 
 function renderNative(pending) {
   const mask = !stale && state.online ? (state.native_filter ?? 0) : 0;
-  let blocked = false;
+  let fallback = false;
   let edited = false;
-  for (const input of nativeSwitches) {
+  for (const input of nativeSelects) {
     const supported = !!(mask & Number(input.dataset.bit));
-    const changed = nativeValue(input) !== input.checked;
+    const changed = nativeValue(input) !== input.value;
+    const noAudio = supported && input.value === "ack" && !state.native_ack;
     edited ||= changed;
-    blocked ||= !supported && changed;
-    input.disabled = !supported;
+    fallback ||= noAudio;
     const status = el("status-" + input.dataset.native);
-    status.textContent = !supported ? "未接入" : changed ? "未保存" : pending ? "待同步" :
-      input.checked ? "播报" : "不播报";
-    status.classList.toggle("pending", supported && (pending || changed));
+    status.textContent = changed ? "未保存" : !supported ? "未接入" :
+      pending ? "待应用" : noAudio ? "暂用原厂" : "已应用";
+    status.classList.toggle("pending", changed || (supported && (pending || noAudio)));
+    status.classList.toggle("ready", supported && !pending && !changed && !noAudio);
   }
-  const count = Number.isSafeInteger(state.native_suppressed) ? state.native_suppressed : 0;
-  showMessage("native-count", mask ? "本次已匹配 " + count.toLocaleString("zh-CN") + " 条" : "");
-  showMessage("native-sync", blocked ? "有改动的项目暂未接入，请等待音箱重新连接，或撤销改动。" :
-    !mask ? "音箱暂未接入播报控制，保留原有提示。" :
-    edited ? "保存后，音箱会在空闲时同步播报设置。" :
-    pending ? "等待音箱同步，当前显示的是已保存的设置。" :
-    mask !== 31 ? "未接入的项目保留原有提示。" : "");
-  return {blocked, edited};
+  const count = n => Number.isSafeInteger(n) ? n.toLocaleString("zh-CN") : "0";
+  const replies = state.native_ack ? " · 简答 " + count(state.native_acknowledged) + " 次" : "";
+  showMessage("native-count", mask ? "本次匹配 " + count(state.native_suppressed) + " 次" + replies : "");
+  const notes = [];
+  if (!mask) notes.push("可以先保存设置，音箱接入前不会生效。");
+  else {
+    if (mask !== 31) notes.push("未接入的项目可先保存，接入后再应用。");
+    if (fallback) notes.push("“好的”音频尚未就绪，简答模式暂用原厂播报。");
+    if (pending) notes.push("音箱正在等待应用已保存的设置。");
+  }
+  showMessage("native-sync", notes.join(""));
+  return {edited, waiting: mask !== 31 || fallback};
 }
 
 function renderForm() {
@@ -139,14 +145,14 @@ function renderForm() {
     text("model", el("model").textContent + " · 需配置密钥");
   }
   el("editor").disabled = saving;
-  el("save").disabled = !dirty || conflict || native.blocked || stale || saving;
+  el("save").disabled = !dirty || conflict || stale || saving;
   el("reset").hidden = !dirty;
   text("reset", conflict ? "载入最新" : "撤销");
   text("save", saving ? "保存中…" : "保存设置");
-  text("save-note", conflict ? "设置有更新" : native.blocked ? "等待音箱连接" :
+  text("save-note", conflict ? "设置有更新" :
     native.edited ? "播报设置待保存" : dirty ? "下次对话生效" :
     pending ? (saved ? "已保存，等待音箱应用" : "等待音箱应用") :
-    saved ? "已保存并同步" : "下次对话生效");
+    saved ? (native.waiting ? "设置已保存" : "已保存并同步") : "下次对话生效");
 }
 
 function duration(seconds) {
@@ -297,7 +303,6 @@ el("reset").addEventListener("click", () => {
 el("settings").addEventListener("submit", async event => {
   event.preventDefault();
   if (!state || saving || stale || state.revision !== editedRevision || !modified()) return;
-  if (nativeSwitches.some(input => input.disabled && input.checked !== nativeValue(input))) return;
   const pending = additions();
   const provider = selected("provider");
   const required = [provider];

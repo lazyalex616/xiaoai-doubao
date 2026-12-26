@@ -40,12 +40,20 @@ def today():
     return dt.datetime.now(CST).date()
 
 
-def native_prompts(values, current=None):
-    """Missing preferences default to quiet. A partial edit retains the other preferences."""
-    if (not isinstance(values, dict) or set(values) - NATIVE_BITS.keys()
-            or any(type(v) is not bool for v in values.values())):
+def reply_modes(values, legacy, current=None):
+    """Migrate prior defaults once. An explicit edit in the old UI still means mute."""
+    if (not isinstance(legacy, dict) or set(legacy) - NATIVE_BITS.keys()
+            or any(type(v) is not bool for v in legacy.values())
+            or not isinstance(values, dict) or set(values) - NATIVE_BITS.keys()
+            or any(v not in ("ack", "stock", "mute") for v in values.values())):
         raise ValueError
-    return {**dict.fromkeys(NATIVE_BITS, False), **(current or {}), **values}
+    old = {k: "stock" if v else ("mute" if current is not None else "ack") for k, v in legacy.items()}
+    return {**dict.fromkeys(NATIVE_BITS, "ack"), **(current or {}), **old, **values}
+
+
+def legacy_prompts(modes, ack_ready):
+    """An older filter can only pass speech through or mute it completely."""
+    return {k: v == "stock" or (v == "ack" and not ack_ready) for k, v in modes.items()}
 
 
 class Store:
@@ -56,9 +64,13 @@ class Store:
         for key, default in (("gemini_model", gemini.MODEL), ("gemini_voice", "default"),
                              ("doubao_voice", "default")):
             self.settings.setdefault(key, default)
-        self.settings["native_prompts"] = native_prompts(self.settings.get("native_prompts", {}))
+        modes = reply_modes(self.settings.get("native_reply_modes", {}), self.settings.get("native_prompts", {}))
+        self.settings["native_reply_modes"] = modes
+        self.settings["native_prompts"] = legacy_prompts(modes, True)
         self.native_filter = 0
         self.native_suppressed = 0
+        self.native_ack = False
+        self.native_acknowledged = 0
         self.native_seen = None
         self.native_only_revision = None
         self.secret = (self.root / "device").read_text().strip()
@@ -101,6 +113,9 @@ class Store:
         s = self.settings
         return {**MODELS, **{k: s[k] for k in (*CHOICES, "search", "revision")},
                 "native_prompts": s["native_prompts"].copy(),
+                "native_reply_modes": s["native_reply_modes"].copy(),
+                "native_ack": recent_filter and self.native_ack,
+                "native_acknowledged": self.native_acknowledged if recent_filter else 0,
                 "native_filter": self.native_filter if recent_filter else 0,
                 "native_suppressed": self.native_suppressed if recent_filter or not temporary else 0,
                 "keys": {k: bool(s["keys"].get(k)) for k in ("doubao", "gemini", "search")},
@@ -110,7 +125,7 @@ class Store:
 
     def update(self, patch):
         if not isinstance(patch, dict) or set(patch) - {
-                *CHOICES, "keys", "search", "revision", "native_prompts", *MODELS}:
+                *CHOICES, "keys", "search", "revision", "native_prompts", "native_reply_modes", *MODELS}:
             raise ValueError
         s = self.settings
         if type(patch.get("revision")) is not int or patch["revision"] != s["revision"]:
@@ -121,7 +136,12 @@ class Store:
         if any(not isinstance(v, str) or not re.fullmatch(r"[!-~]{12,512}", v) for v in keys.values()):
             raise ValueError
         changed = {**s, **{k: patch.get(k, s[k]) for k in (*CHOICES, "search")}}
-        changed["native_prompts"] = native_prompts(patch.get("native_prompts", {}), s["native_prompts"])
+        if "native_reply_modes" in patch and "native_prompts" in patch:
+            raise ValueError
+        modes = reply_modes(patch.get("native_reply_modes", {}), patch.get("native_prompts", {}),
+                            s["native_reply_modes"])
+        changed["native_reply_modes"] = modes
+        changed["native_prompts"] = legacy_prompts(modes, True)
         if type(changed["search"]) is not bool or any(
                 not isinstance(changed[k], str) or changed[k] not in v for k, v in CHOICES.items()):
             raise ValueError
@@ -142,14 +162,17 @@ class Store:
 
     def heartbeat(self, data):
         if not isinstance(data, dict) or set(data) - {
-                "active", "applied_revision", "native_filter", "native_suppressed", "native_only"}:
+                "active", "applied_revision", "native_filter", "native_suppressed", "native_only",
+                "native_ack", "native_acknowledged"}:
             raise ValueError
         temporary = data.get("native_only", False)
         if type(temporary) is not bool:
             raise ValueError
         mask, counter = data.get("native_filter", 0), data.get("native_suppressed", 0)
+        ack, acknowledged = data.get("native_ack", False), data.get("native_acknowledged", 0)
         if (type(data.get("applied_revision")) is not int
                 or type(mask) is not int or not 0 <= mask <= sum(NATIVE_BITS.values())
+                or type(ack) is not bool or type(acknowledged) is not int or not 0 <= acknowledged <= 2**53 - 1
                 or type(counter) is not int or not 0 <= counter <= 2**53 - 1):
             raise ValueError
         s = self.settings
@@ -174,10 +197,13 @@ class Store:
         if accept_native:
             self.native_filter = mask
             self.native_suppressed = counter
+            self.native_ack = ack
+            self.native_acknowledged = acknowledged
             self.native_seen = now if "native_filter" in data else None
             self.native_only_revision = revision if temporary else None
         return {"threshold": THRESHOLDS[s["sensitivity"]], "revision": s["revision"],
-                "native_prompts": s["native_prompts"].copy()}
+                "native_reply_modes": s["native_reply_modes"].copy(),
+                "native_prompts": legacy_prompts(s["native_reply_modes"], ack)}
 
 
 def allowed(address, net, authority, host, origin=None, writing=False):

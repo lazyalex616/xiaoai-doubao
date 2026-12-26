@@ -1,3 +1,4 @@
+#include "app/prompt_settings.hpp"
 #include "app/app.hpp"
 
 #include <algorithm>
@@ -1007,23 +1008,13 @@ bool App::Run() {
           const bool idle = gate_->step() == wakeup::Step::kIdle;
           auto reply = heartbeat("/device/settings", {{"active", !idle}, {"applied_revision", applied},
               {"native_filter",native_wake_monitor_->Capabilities()},
+              {"native_ack",native_wake_monitor_->AckReady()},
+              {"native_acknowledged",native_wake_monitor_->Acknowledged()},
               {"native_suppressed",native_wake_monitor_->Suppressed()}});
           if (reply.status == 200 && idle && running_.load()) {
             const int revision = reply.body.at("revision").get<int>();
             const float threshold = reply.body.at("threshold").get<float>();
-            unsigned speak = All;
-            if (reply.body.contains("native_prompts")) {
-              const auto& prompts = reply.body.at("native_prompts");
-              speak = 0;
-              for (auto entry : {std::pair<const char*,Prompt>{"color_temp",ColorTemp},
-                                  {"brightness",Brightness},{"lighting",Lighting},
-                                  {"volume",Volume},{"alarm_volume",AlarmVolume}}) {
-                if (prompts.at(entry.first).get<bool>()) speak |= entry.second;
-              }
-              native_wake_monitor_->SetPrompts(speak);
-            } else {
-              native_wake_monitor_->SetPrompts(All);
-            }
+            ApplyPrompts(*native_wake_monitor_, reply.body);
             if (threshold == wake.kws_threshold) applied = revision;
             else if ((threshold == 0.05f || threshold == 0.035f || threshold == 0.02f) &&
                      gate_->step() == wakeup::Step::kIdle) {
