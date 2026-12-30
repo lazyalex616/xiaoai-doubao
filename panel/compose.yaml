@@ -1,0 +1,32 @@
+name: oh2p
+services:
+  assistant:
+    image: python:3.12-slim
+    container_name: oh2p-assistant
+    network_mode: host
+    environment:
+      LAN_IP: "${LAN_IP:?Set the NAS LAN address}"
+      PYTHONPATH: /opt/pylib
+      PYTHONDONTWRITEBYTECODE: "1"
+    working_dir: /app
+    command: ["python", "-B", "server.py"]
+    user: "10001:10001"
+    volumes:
+      - ./app:/app:ro
+      - ./pylib:/opt/pylib:ro
+      - ./state:/state
+    init: true
+    restart: unless-stopped
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    mem_limit: 180m
+    cpus: 1.0
+    pids_limit: 40
+    logging:
+      driver: json-file
+      options:
+        max-size: "2m"
+        max-file: "2"
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
