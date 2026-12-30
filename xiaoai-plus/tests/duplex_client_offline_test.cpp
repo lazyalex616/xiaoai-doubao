@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -30,6 +31,8 @@ int main() {
   std::atomic<bool> ignore_create{false};
   std::atomic<bool> error_on_create{false};
   std::atomic<bool> drop_on_create{false};
+  std::atomic<bool> reject_saved_id{false};
+  std::atomic<int> resumed_creates{0};
   std::atomic<bool> idle_release_on_hello{false};
   std::atomic<bool> server_close_on_hello{false};
   std::atomic<bool> saw_binary{false};
@@ -55,6 +58,17 @@ int main() {
       assert(json.at("session").at("model") == "1.2.6.1");
       assert(json.at("session").at("audio").at("output").at("format").at("type") == "pcm");
       assert(!json.at("session").contains("extension"));
+      if (json.at("session").contains("id")) {
+        ++resumed_creates;
+        if (reject_saved_id.load()) {
+          assert(json.at("session").at("id") == "expired");
+          ws.sendText(R"({"type":"error","error":{"message":"unknown dialog"}})");
+          return;
+        }
+        assert(json.at("session").at("id") == "mock");
+      } else if (reject_saved_id.load()) {
+        assert(!std::filesystem::exists("dialog_id"));
+      }
       if (drop_on_create.load()) ws.close();
       else if (error_on_create.load()) ws.sendText(R"({"type":"error","error":{"code":401}})");
       else if (!ignore_create.load()) ws.sendText(R"({"type":"session.created","session":{"id":"mock"}})");
@@ -264,6 +278,61 @@ int main() {
   }
   assert(closed_client.FinishSession(2s));
   closed_client.Stop();
+  server_close_on_hello = false;
+
+  // A rejected saved ID should not disarm the app before a fresh create succeeds.
+  const auto cwd = std::filesystem::current_path();
+  std::filesystem::current_path(usage_root);
+  const auto saved = [] {
+    std::string id;
+    std::ifstream("dialog_id") >> id;
+    return id;
+  };
+  std::ofstream("dialog_id") << "expired\n";
+  auto resume_cfg = cfg;
+  resume_cfg.realtime.resume_dialog = true;
+  std::atomic<int> ended{0};
+  Client::Callbacks resume_callbacks;
+  resume_callbacks.on_session_closed = [&](const std::string&) { ++ended; };
+  Client resume(resume_cfg, resume_callbacks);
+  assert(resume.Start());
+  reject_saved_id = true;
+  const int initial = session_creates;
+  assert(resume.StartSession(3s));
+  assert(session_creates == initial + 2 && resumed_creates == 1 && ended == 0);
+  assert(saved() == "mock" && resume.FinishSession(2s));
+  assert(ended == 1);
+  reject_saved_id = false;
+  assert(resume.StartSession(2s));
+  assert(session_creates == initial + 3 && resumed_creates == 2);
+  assert(resume.FinishSession(2s));
+
+  // Lost replies are ambiguous. Keep the ID and do not redial on a timeout or disconnect.
+  ignore_create = true;
+  assert(!resume.StartSession(350ms));
+  ignore_create = false;
+  drop_on_create = true;
+  assert(!resume.StartSession(2s));
+  drop_on_create = false;
+  assert(session_creates == initial + 5 && resumed_creates == 4 && saved() == "mock");
+
+  // The fresh attempt can also fail. Only it should deliver the terminal error.
+  std::ofstream("dialog_id") << "expired";
+  reject_saved_id = true;
+  error_on_create = true;
+  assert(!resume.StartSession(3s));
+  resume.Stop();
+  assert(session_creates == initial + 7 && resumed_creates == 5 && ended == 3);
+  assert(!std::filesystem::exists("dialog_id"));
+
+  std::ofstream("dialog_id") << "expired";
+  Client trial_resume(resume_cfg, {}, true);
+  assert(trial_resume.Start() && !trial_resume.StartSession(2s));
+  assert(!trial_resume.StartSession(2s));
+  trial_resume.Stop();
+  assert(session_creates == initial + 8 && resumed_creates == 6);
+  assert(!std::filesystem::exists("dialog_id"));
+  std::filesystem::current_path(cwd);
   server.stop();
   std::filesystem::remove_all(usage_root);
 }

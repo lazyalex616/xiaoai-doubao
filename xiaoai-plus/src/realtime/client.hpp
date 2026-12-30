@@ -133,6 +133,10 @@ class Client {
   o2::Session o2_session_;
   std::mutex o2_mu_;
   bool o2_connection_ready_{false};
+  bool CanResumeDialog() const;
+  bool StartSessionOnce(std::chrono::steady_clock::time_point deadline,
+                        const std::string& instructions_override,
+                        const IdentitySessionOrigin& identity_origin, const std::string& resume_id);
   bool OpenConnection(std::chrono::milliseconds timeout);
   void CloseSocket();
   void HandleText(const std::string& text, const IdentitySessionOrigin& origin = {});
@@ -210,6 +214,8 @@ class Client {
   std::mutex state_mu_;
   std::condition_variable state_cv_;
   duplex::Session session_;
+  enum class ResumeState { kNone, kWaiting, kRejected };
+  ResumeState resume_state_{ResumeState::kNone};  // Protected by state_mu_.
   bool ai_speaking_{false};
   size_t output_audio_chunks_{0};
   size_t output_audio_bytes_{0};

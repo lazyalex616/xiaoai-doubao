@@ -11,7 +11,7 @@ speaking_style = 语气自然、友好、简洁。
 # 以下两项只在 protocol = v3（Seeduplex）且不开记忆后台时生效。
 # 填火山“豆包搜索”的 API Key 就打开内置联网；留空则关闭。
 websearch_api_key =
-# on：每次唤醒带上上一次的会话编号，云端接着最近的对话聊。
+# Reuse the previous dialog. If the server rejects it, try once without the ID.
 resume_dialog = off
 
 [realtime.o2]

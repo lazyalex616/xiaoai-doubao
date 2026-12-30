@@ -71,6 +71,8 @@ std::string LoadResumeId() {
   return s.size() > 120 ? std::string{} : s;
 }
 void SaveResumeId(const std::string& id) {
+  // A gateway's transient Gemini ID cannot resume a Seeduplex conversation.
+  if (id.rfind("gm-", 0) == 0) return;
   if (id.empty() || id.size() > 120 || id == LoadResumeId()) return;
   if (FILE* f = std::fopen(kResumeIdFile, "w")) { std::fputs(id.c_str(), f); std::fclose(f); }
 }
@@ -139,7 +141,30 @@ bool Client::StartSession(std::chrono::milliseconds timeout, const std::string& 
     kLog->warn("trial connection budget exhausted; no new connection");
     return false;
   }
-  // One connection attempt only. A rejected/chargeable request is never retried automatically.
+  const auto deadline = Clock::now() + timeout;
+  const auto saved_id = CanResumeDialog() ? LoadResumeId() : std::string{};
+  if (StartSessionOnce(deadline, instructions_override, identity_origin, saved_id)) return true;
+  if (saved_id.empty()) return false;
+  {
+    std::lock_guard<std::mutex> lock(state_mu_);
+    if (resume_state_ != ResumeState::kRejected) return false;
+  }
+  // Only a server rejection of a pending resume is conclusive. A timeout or
+  // dropped socket may have lost the acknowledgement of a billable session.
+  if (LoadResumeId() == saved_id && unlink(kResumeIdFile) != 0)
+    kLog->warn("could not remove rejected dialog ID");
+  if (trial_once_ || !running_.load() || Clock::now() >= deadline) return false;
+  kLog->info("resume rejected; starting a new dialog");
+  return StartSessionOnce(deadline, instructions_override, identity_origin, {});
+}
+
+bool Client::CanResumeDialog() const {
+  return cfg_.realtime.protocol == "v3" && cfg_.realtime.resume_dialog &&
+         !cfg_.memory.enabled && !cfg_.memory.secret_file_failed && !fresh_transport_control_;
+}
+
+bool Client::StartSessionOnce(Clock::time_point deadline, const std::string& instructions_override,
+                              const IdentitySessionOrigin& identity_origin, const std::string& resume_id) {
   CloseSocket();
   JoinCleanup();
   {
@@ -149,6 +174,7 @@ bool Client::StartSession(std::chrono::milliseconds timeout, const std::string& 
   {
     std::lock_guard<std::mutex> lock(state_mu_);
     session_ = duplex::Session{};
+    resume_state_ = ResumeState::kNone;
     {std::lock_guard<std::mutex> wire_lock(o2_mu_);o2_session_.Reset();}
     o2_connection_ready_=false;
     identity_origin_=identity_origin;
@@ -168,7 +194,8 @@ bool Client::StartSession(std::chrono::milliseconds timeout, const std::string& 
     audio_queue_bytes_ = 0;
   }
   playback_hold_until_ns_.store(0);
-  const auto deadline = Clock::now() + timeout;
+  const auto timeout = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
+  if (timeout.count() <= 0 || !running_.load()) return false;
   if (!OpenConnection(timeout)) {
     kLog->error("duplex WebSocket connection failed");
     CloseSocket();
@@ -197,15 +224,16 @@ bool Client::StartSession(std::chrono::milliseconds timeout, const std::string& 
       if(instructions_override.empty() && !cfg_.memory.enabled && cfg_.realtime.protocol=="o2")
         instructions = memory::PlaymateInstructions(cfg_.memory.child_names);
       nlohmann::json extra=nlohmann::json::object();
-      const bool plain_v3=cfg_.realtime.protocol=="v3" && !cfg_.memory.enabled;
+      const bool plain_v3 = cfg_.realtime.protocol == "v3" && !cfg_.memory.enabled &&
+                            !cfg_.memory.secret_file_failed;
       if(plain_v3 && !cfg_.realtime.websearch_api_key.empty()) {
         extra["enable_volc_websearch"]=true;
         extra["volc_websearch_api_key"]=cfg_.realtime.websearch_api_key;
         extra["volc_websearch_result_count"]=5;
       }
       create = session_.Create(instructions, cfg_.realtime.preset.voice, cfg_.memory.enabled,
-                               plain_v3 && cfg_.realtime.resume_dialog ? LoadResumeId() : std::string{},
-                               extra.dump());
+                               resume_id, extra.dump());
+      if (!resume_id.empty()) resume_state_ = ResumeState::kWaiting;
     }
     sent = SendTextLocked(create);
   } catch (...) {
@@ -224,8 +252,7 @@ bool Client::StartSession(std::chrono::milliseconds timeout, const std::string& 
     });
     if (done && session_.state() == duplex::State::kActive) {
       kLog->info("duplex session.created received");
-      if(cfg_.realtime.protocol=="v3" && !cfg_.memory.enabled && cfg_.realtime.resume_dialog)
-        SaveResumeId(session_.id());
+      if (CanResumeDialog()) SaveResumeId(session_.id());
       return true;
     }
     session_.Fail();
@@ -976,8 +1003,20 @@ void Client::HandleText(const std::string& text,const IdentitySessionOrigin& ori
   try {
     std::lock_guard<std::mutex> lock(state_mu_);
     if(callbacks_.on_identity_text_event && identity_origin_.valid() && !(origin==identity_origin_))return;
+    if (resume_state_ == ResumeState::kRejected) return;
+    const bool awaiting_resume = resume_state_ == ResumeState::kWaiting &&
+                                 session_.state() == duplex::State::kAwaitingCreated;
     event_phase = PhaseName(session_.state());
     event = session_.Receive(text);
+    if (awaiting_resume && (event.type == "error" || event.type == "session.closed")) {
+      // StartSession owns this failed handshake. Notifying the App here would
+      // disarm the wake gate, even if the next connection succeeds.
+      resume_state_ = ResumeState::kRejected;
+      session_.Fail();
+      state_cv_.notify_all();
+      return;
+    }
+    if (event.type == "session.created") resume_state_ = ResumeState::kNone;
     if(event.type=="response.done" && event.warning) {
       event=duplex::ReadUsageOnly(text);event.warning=true;effects_allowed=false;
     }
