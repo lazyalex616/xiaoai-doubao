@@ -18,6 +18,7 @@ int main() {
   current.realtime.api_key = "test-only-key";
   current.validate();
   assert(current.audio.playback_gain == 0.90f);
+  assert(!current.audio.led);
   for (float gain : {0.0f, -0.1f, 1.01f}) {
     auto bad = current; bad.audio.playback_gain = gain; bool rejected = false;
     try { bad.validate(); } catch (const std::runtime_error&) { rejected = true; }
@@ -167,6 +168,14 @@ int main() {
   }
   assert(chmod(path.c_str(), 0600) == 0);
   const auto loaded = xiaoai_plus::config::load(path);
+  assert(!loaded.audio.led);
+  for (const std::string value : {"on", "off", "invalid"}) {
+    { std::ofstream out(path); out << "[realtime]\napi_key = test-only-key\n[audio]\nled = " << value << "\n"; }
+    bool bad = false;
+    try { assert(xiaoai_plus::config::load(path).audio.led == (value == "on")); }
+    catch (const std::runtime_error&) { bad = true; }
+    assert(bad == (value == "invalid"));
+  }
   for(const std::string mode:{"v3","o2"}) {
     {std::ofstream out(path);out<<"[realtime]\napi_key=test-only-key\nprotocol="<<mode<<"\n[realtime.o2]\nend_smooth_window_ms=3000\n";}
     const auto option=xiaoai_plus::config::load(path);

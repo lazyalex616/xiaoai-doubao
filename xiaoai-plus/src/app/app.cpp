@@ -255,6 +255,7 @@ App::App(config::Config cfg, bool kws_only, bool trial_once, bool kws_diagnostic
   config::Audio player_audio = config::MakeTtsPlaybackAudio(cfg_.audio);
   if (!kws_only_) {
     player_ = std::make_unique<audio::AplayPlayer>(player_audio, cfg_.budget.output_queue_frames);
+    if (cfg_.audio.led) led_ = std::make_unique<audio::LedController>();
   }
 
   // NS/AGC/AEC run on mono audio for uplink audio processing.
@@ -413,6 +414,7 @@ void App::AfterDisarm(const std::string& reason) {
     if(reason=="local_kws_exit" || reason=="user_exit" ||
        (cfg_.wakeup.spoken_cues && (reason=="timeout" || reason=="absolute_timeout")))
       InterruptPlayback(audio::SessionCue::kExit);
+    if (led_) led_->SetMode(audio::LedController::Mode::kOff);
     {std::lock_guard<std::mutex> lock(mu_);reply_pending_=false;}
     control_cv_.notify_one();
     memory_switching_.store(false);
@@ -1292,6 +1294,7 @@ void App::OnInputAudio(const std::vector<uint8_t>& chunk) {
     }
 
     RecordUplinkLevel(*api_audio);
+    if (led_ && !ai_speaking) led_->Level(audio::LedController::Mode::kListen, *api_audio, 30.0, 40.0);
     if (api_audio == &owned_audio) {
       client_->EnqueueAudio(std::move(owned_audio));
     } else {
@@ -1392,6 +1395,7 @@ void App::OnAudio(const std::vector<uint8_t>& chunk) {
   }
   if (gate_) gate_->NoteAiProgress();
   if (client_ && legacy_effects_live_.load()) client_->SetPlaybackActive(true);
+  if (led_) led_->Level(audio::LedController::Mode::kSpeak, chunk, 50.0, 30.0);
   {
     std::lock_guard<std::mutex> lock(mu_);
     ++pending_playback_chunks_;
@@ -1510,6 +1514,8 @@ void App::OnSetAiSpeaking(bool is_speaking) {
     gate_->SetAiSpeaking(gate_speaking);
   }
   if (!gate_speaking && client_) client_->SetPlaybackActive(false);
+  if (led_ && gate_ && gate_->step() == wakeup::Step::kActive)
+    led_->SetMode(gate_speaking ? audio::LedController::Mode::kSpeak : audio::LedController::Mode::kListen);
   if (!is_speaking) {
     MaybeStartNextTurnWindow();
     TryFinalizeFarewell();
@@ -1683,6 +1689,7 @@ void App::MaybeStartNextTurnWindow() {
     }
   }
   if (ready && gate_ && gate_->step() == wakeup::Step::kActive) {
+    if (led_) led_->SetMode(audio::LedController::Mode::kListen);
     UplinkLevelEvent(0);
     gate_->RefreshTimeout();
     kLog->info("ready for next user turn; idle_window_seconds={}",
@@ -1737,6 +1744,7 @@ void App::OnArm(const std::string& reason,const KwsTicket& ticket) {
     if (gate_) gate_->Disarm("kws_only");
     return;
   }
+  if (led_) led_->SetMode(audio::LedController::Mode::kWake);
   session_ready_.store(false);
   identity_pending_.store(cfg_.memory.enabled);
   InterruptPlayback(audio::SessionCue::kWake);

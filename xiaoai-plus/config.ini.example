@@ -57,6 +57,8 @@ daily_token_limit = 0
 playback_gain = 0.90
 # Diagnostic only: save at most 5 seconds of decoded output to a private /tmp raw file.
 dump_output_audio_raw = 0
+# Set to on to use the stock light ring for wake, listening and speech.
+led = off
 
 [memory]
 # Enable only after server provisioning and authorized household validation.
