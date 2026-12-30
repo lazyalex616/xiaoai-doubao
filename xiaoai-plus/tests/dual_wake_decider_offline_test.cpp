@@ -1,4 +1,5 @@
 #include "wakeup/dual_wake_decider.hpp"
+#include "wakeup/keyword_threshold.hpp"
 #include "wakeup/trigger.hpp"
 
 #include <cassert>
@@ -8,10 +9,30 @@
 
 int main() {
   using xiaoai_plus::wakeup::DualWakeDecider;
+  using xiaoai_plus::wakeup::WakeLineForSpotter;
   using xiaoai_plus::wakeup::Trigger;
   using namespace std::chrono_literals;
   const DualWakeDecider::Time t{};
 
+  // Both installed and newly packaged lexicons must follow the INI threshold.
+  const std::string repeated = "d òu b āo d òu b āo @豆包豆包";
+  assert(WakeLineForSpotter("d òu b āo d òu b āo #0.05 @豆包豆包") == repeated);
+  assert(WakeLineForSpotter(repeated) == repeated);
+  assert(WakeLineForSpotter("d ou b ao d òu b āo\t#0.08  :2.5 @豆包豆包") ==
+         "d ou b ao d òu b āo :2.5 @豆包豆包");
+  for (const std::string other : {"d òu b āo #0.05 @豆包", "b ì z uǐ #0.30 @结束",
+                                  "a b #0.12 @豆包豆包同学", "a b #0.12"}) {
+    assert(WakeLineForSpotter(other) == other);
+  }
+
+  using xiaoai_plus::wakeup::AddRepeatPronunciations;
+  auto words = WakeLineForSpotter("d òu b āo d òu b āo #0.035 @豆包豆包") + "\n";
+  assert(AddRepeatPronunciations(words)==3);
+  assert(words == repeated + "\nd ōu b āo d òu b āo @豆包豆包\n"
+                          "d òu b āo d ōu b āo @豆包豆包\nd ōu b āo d ōu b āo @豆包豆包\n");
+  assert(AddRepeatPronunciations(words)==0);
+  std::string custom = "d òu b āo @豆包\n";
+  assert(AddRepeatPronunciations(custom)==0);
   // Combined lexicon: a long model hit wins over the short prefix.
   DualWakeDecider combined(true);
   assert(!combined.OnHit("豆包", t));

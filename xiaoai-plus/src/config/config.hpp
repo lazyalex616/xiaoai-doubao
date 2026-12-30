@@ -59,7 +59,7 @@ inline Audio MakeTtsPlaybackAudio(Audio audio) {
 
 struct Wakeup {
   bool kws_agc{true};
-  float kws_threshold{0.10f};
+  float kws_threshold{0.035f};
   int kws_num_threads{2};
   float exit_playback_threshold{0.45f};
   int s32_shift{16};

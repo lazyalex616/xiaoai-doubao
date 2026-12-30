@@ -54,7 +54,7 @@ int main() {
   assert(current.wakeup.kws_agc);
   assert(current.wakeup.s32_shift == 16);
   assert(current.wakeup.input_channel == -1);
-  assert(current.wakeup.kws_threshold == 0.10f);
+  assert(current.wakeup.kws_threshold == 0.035f);
   assert(current.wakeup.kws_num_threads==2);
   for(int threads:{0,-1}) {
     auto bad=current;bad.wakeup.kws_num_threads=threads;bool rejected=false;

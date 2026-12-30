@@ -33,7 +33,7 @@ int main(int argc, char** argv) {
   bool kws_diagnostics = false;
   int kws_s32_shift = 16;
   int kws_input_channel = -1;
-  float kws_threshold = 0.10f;
+  float kws_threshold = xiaoai_plus::config::Wakeup{}.kws_threshold;
   bool experimental_pcm_option = false;
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];

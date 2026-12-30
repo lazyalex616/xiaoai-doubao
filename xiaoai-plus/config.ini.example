@@ -29,7 +29,8 @@ spoken_cues = off
 keywords_file = /data/xiaoai-plus/keywords/keywords_doubao_repeat_end.txt
 s32_shift = 16
 input_channel = beamformed
-kws_threshold = 0.10
+# Lower values make the repeated wake phrase easier to trigger.
+kws_threshold = 0.035
 # Keep two KWS inference threads: offline replay lost a positive-window hit with one.
 kws_num_threads = 2
 # Exit words need this score both while the answer is playing and while waiting.
