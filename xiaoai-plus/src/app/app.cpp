@@ -1,4 +1,5 @@
 #include "app/app.hpp"
+#include "app/prompt_settings.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -289,6 +290,8 @@ App::App(config::Config cfg, bool kws_only, bool trial_once, bool kws_diagnostic
       });
   if (!kws_only_) {
     native_wake_monitor_ = std::make_unique<NativeWakeMonitor>([this] { OnNativeWake(); });
+    if (!cfg_.native_replies.empty())
+      ApplyPrompts(*native_wake_monitor_, {{"native_reply_modes", cfg_.native_replies}});
   }
 
   auto kws_engine = std::make_shared<wakeup::ZipformerKwsEngine>(cfg_.wakeup);

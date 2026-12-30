@@ -55,6 +55,16 @@ target_include_directories(config_auth_test PRIVATE "${REPO}/src")
 add_executable(conversation_policy_test ../conversation_policy_test.cpp)
 target_include_directories(conversation_policy_test PRIVATE "${REPO}/src")
 
+add_executable(native_prompt_monitor_test ../native_prompt_monitor_test.cpp
+  "${REPO}/src/app/native_wake_monitor.cpp")
+target_include_directories(native_prompt_monitor_test PRIVATE "${REPO}/tests/prompt_fixture" "${REPO}/src")
+target_link_libraries(native_prompt_monitor_test PRIVATE Threads::Threads nlohmann_json::nlohmann_json)
+
+foreach(t IN ITEMS native_prompts_offline_test prompt_mix_offline_test)
+  add_executable(${t} ../${t}.cpp)
+  target_include_directories(${t} PRIVATE "${REPO}/src")
+endforeach()
+
 add_executable(native_wake_monitor_offline_test
   ../native_wake_monitor_offline_test.cpp
   "${REPO}/src/app/native_wake_monitor.cpp")

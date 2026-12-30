@@ -1,5 +1,8 @@
 #pragma once
 
+#include "app/prompt_policy.hpp"
+#include "audio/prompt_mix.hpp"
+#include "audio/prompt_ack.hpp"
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -19,10 +22,33 @@ class NativeWakeMonitor {
   void Start();
   void Stop();
   void ObserveLine(const std::string& line);
+  // Without an explicit setting, all native speech passes through.
+  void SetPrompts(unsigned speak, unsigned ack = 0) {
+    modes_.store((speak & All) | ((ack & ~speak & All) << 5));
+    enabled_.store(true);
+  }
+  bool AckReady() const { return ack_ready_.load() && capable_.load(); }
+  unsigned Acknowledged() const { return acknowledged_.load(); }
+  unsigned Capabilities() const { return capable_.load() ? All : 0u; }
+  unsigned Suppressed() const { return suppressed_.load(); }
   bool Blocked() const;
 
  private:
   void Loop();
+  void Release(bool finished = false);
+  void CancelAck();
+  void TickAck();
+  void HandlePrompt(const std::string& line);
+  std::atomic<bool> enabled_{false}, capable_{false};
+  std::atomic<bool> ack_ready_{false};
+  std::atomic<unsigned> modes_{All}, suppressed_{0}, acknowledged_{0};
+  PromptPolicy policy_;
+  audio::PromptMix mix_;  // Only the log follower accesses the mixer.
+  audio::PromptAck ack_;
+  unsigned holding_ = Unknown, pending_ = Unknown;
+  bool replace_ = false;
+  Clock::time_point due_{};
+  Clock::time_point confirm_by_{};
   std::function<void()> on_wake_;
   std::string path_;
   std::atomic<bool> stop_{false};

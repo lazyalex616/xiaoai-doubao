@@ -430,6 +430,17 @@ Config load(const std::string& path, bool memory_only) {
       }
     }
 
+    if (auto it = sections.find("native_replies"); it != sections.end()) {
+      for (const auto& [name, value] : it->second) {
+        if (name != "color_temp" && name != "brightness" && name != "lighting" &&
+            name != "volume" && name != "alarm_volume")
+          throw std::runtime_error("unknown native_replies setting");
+        if (value != "stock" && value != "ack" && value != "mute")
+          throw std::runtime_error("native_replies values must be stock, ack or mute");
+        cfg.native_replies.emplace(name, value);
+      }
+    }
+
     if (auto it = sections.find("stop_key"); it != sections.end()) {
       const auto& kv = it->second;
       SetIfPresent(kv, "device", &cfg.stop_key.device);

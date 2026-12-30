@@ -202,6 +202,21 @@ int main() {
   const auto mapped = xiaoai_plus::config::load(path);
   assert(mapped.stop_key.device == "/dev/input/event1" && mapped.stop_key.key_code == 164);
   assert(mapped.audio.playback_gain == 0.75f);
+  assert(mapped.native_replies.empty());
+  {
+    std::ofstream out(path);
+    out << "[realtime]\napi_key=test-only-key\n[native_replies]\n"
+           "volume=ack\nbrightness=mute\nlighting=stock\n";
+  }
+  const auto modes = xiaoai_plus::config::load(path).native_replies;
+  assert(modes.size() == 3 && modes.at("volume") == "ack" &&
+         modes.at("brightness") == "mute" && modes.at("lighting") == "stock");
+  for (const auto* line : {"lighting=unknown", "typo=mute"}) {
+    { std::ofstream out(path); out << "[realtime]\napi_key=test-only-key\n[native_replies]\n" << line << "\n"; }
+    bool invalid = false;
+    try { (void)xiaoai_plus::config::load(path); } catch (const std::runtime_error&) { invalid = true; }
+    assert(invalid);
+  }
   for (const std::string raw : {"164tail", "-2", "999999999999999999999"}) {
     { std::ofstream out(path); out << "[realtime]\napi_key = test-only-key\n[stop_key]\nkey_code = " << raw << "\n"; }
     bool bad = false; try { (void)xiaoai_plus::config::load(path); }

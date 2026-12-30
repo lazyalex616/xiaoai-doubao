@@ -129,6 +129,7 @@ struct Config {
   ConversationPreset conversation;
   Memory memory;
   StopKey stop_key;
+  std::map<std::string, std::string> native_replies;
 
   void normalize();
   void validate(bool memory_only = false) const;
