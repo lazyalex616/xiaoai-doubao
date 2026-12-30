@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <nlohmann/json.hpp>
+#include "audio/native_controls.hpp"
 
 #include "common/log.hpp"
 #include "memory/core.hpp"
@@ -171,7 +172,7 @@ bool Client::StartSession(std::chrono::milliseconds timeout, const std::string& 
       std::lock_guard<std::mutex> state_lock(state_mu_);
       std::string instructions = instructions_override.empty() ? cfg_.realtime.preset.system_role + " " +
                                        cfg_.realtime.preset.speaking_style : instructions_override;
-      if(instructions_override.empty())
+      if(instructions_override.empty() && cfg_.realtime.relay_origin.empty())
         instructions += " Volume requests: say only '好的'; handled locally, never say you cannot. "
                         "Usually 2 short sentences, never more than 3; a fun sound like \"Roar!\" doesn't count. At most one question, only at the end. "
                         "During children's English practice, be natural and encouraging. "
@@ -179,6 +180,16 @@ bool Client::StartSession(std::chrono::milliseconds timeout, const std::string& 
       if(instructions_override.empty() && !cfg_.memory.enabled && cfg_.realtime.protocol=="o2")
         instructions = memory::PlaymateInstructions(cfg_.memory.child_names);
       create = session_.Create(instructions, cfg_.realtime.preset.voice, cfg_.memory.enabled);
+    }
+    if (!cfg_.realtime.relay_origin.empty()) {
+      auto request = nlohmann::json::parse(create);
+      auto& session = request["session"];
+      // The gateway supplies its own provider settings and search credentials.
+      session.erase("extension");
+      request.erase("extension");
+      session["local_volume"] = true;
+      session["resume"] = cfg_.realtime.resume_dialog;
+      create = request.dump();
     }
     sent = SendTextLocked(create);
   } catch (...) {
@@ -548,6 +559,30 @@ bool Client::OpenConnection(std::chrono::milliseconds timeout) {
       } else if (msg->binary || cfg_.realtime.protocol=="o2") {
         HandleConnectionLost("protocol_error");
       } else {
+        if (!cfg_.realtime.relay_origin.empty() && msg->str.size() <= 1024 &&
+            msg->str.find("local.volume.request") != std::string::npos) {
+          const auto request = nlohmann::json::parse(msg->str, nullptr, false);
+          if (request.is_object() && request.contains("type") && request["type"]=="local.volume.request") {
+            {
+              std::lock_guard<std::mutex> lock(state_mu_);
+              if (session_.state()!=duplex::State::kActive || socket_generation!=socket_generation_.load()) return;
+            }
+            if (!request.contains("call_id") || !request["call_id"].is_string() ||
+                request["call_id"].get_ref<const std::string&>().size() > 128) return;
+            std::lock_guard<std::mutex> action_lock(native_action_mu_);
+            if (socket_generation != socket_generation_.load()) return;
+            if (native_action_.valid() && native_action_.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+              SendText(nlohmann::json{{"type","local.volume.result"},{"call_id",request["call_id"]},{"ok",false}}.dump());
+              return;
+            }
+            native_action_ = std::async(std::launch::async, [this,request,socket_generation] {
+              if (!running_.load() || socket_generation!=socket_generation_.load()) return;
+              auto result = audio::NativeControl(request);
+              if (running_.load() && socket_generation==socket_generation_.load()) SendText(result.dump());
+            });
+            return;
+          }
+        }
         if(fresh_transport_control_)HandleTextBound(envelope,msg->str);
         else HandleText(msg->str,identity_origin);
       }
@@ -567,7 +602,7 @@ bool Client::OpenConnection(std::chrono::milliseconds timeout) {
 }
 
 void Client::CloseSocket() {
-  if (scoped_barge_control_ || fresh_transport_control_) ++socket_generation_;
+  if (scoped_barge_control_ || fresh_transport_control_ || !cfg_.realtime.relay_origin.empty()) ++socket_generation_;
   std::unique_ptr<ix::WebSocket> ws;
   {
     std::lock_guard<std::mutex> lock(conn_mu_);
@@ -580,6 +615,12 @@ void Client::CloseSocket() {
     try { ws->stop(); }
     catch (const std::exception&) { kLog->warn("WebSocket stop failed"); }
   }
+  std::future<void> action;
+  {
+    std::lock_guard<std::mutex> lock(native_action_mu_);
+    action = std::move(native_action_);
+  }
+  if (action.valid()) action.wait();
 }
 
 void Client::HandleConnectionLost(const char* reason, bool only_if_active) {

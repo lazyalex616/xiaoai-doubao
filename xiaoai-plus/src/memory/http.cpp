@@ -68,9 +68,13 @@ bool Decode(const std::string& wire,int& status,std::string& body) {
 }
 Transport HttpsTransport(const config::Memory& cfg,const std::string& ca_file) {
   return [cfg,ca_file](const std::string& path,const Json& body)->Reply {
+    const bool heartbeat = path == "/device/settings";
+    const auto Diagnostic = [heartbeat](const char* phase, Clock::time_point start, const char* category, int code=0) {
+      if (!heartbeat) memory::Diagnostic(phase,start,category,code);
+    };
     auto started=Clock::now();auto phase=started;
     if(cfg.server_url.rfind("https://",0)!=0 || cfg.device_secret.size()!=64 || ca_file.empty() || ca_file=="NONE" ||
-       (path!="/health" && path!="/device/snapshot" && path!="/device/sessions" && path!="/device/ack" && path!="/device/identity")) {
+       (!heartbeat && path!="/health" && path!="/device/snapshot" && path!="/device/sessions" && path!="/device/ack" && path!="/device/identity")) {
       Diagnostic("config",phase,"invalid");return {};}
     // Origin only; no redirects, userinfo, fragments or header injection.
     std::string authority=cfg.server_url.substr(8),host=authority,port="443";
@@ -88,7 +92,7 @@ Transport HttpsTransport(const config::Memory& cfg,const std::string& ca_file) {
     Diagnostic("dns",phase,dns?"resolver_error":"ok",dns);
     if(dns)return {};
     std::unique_ptr<addrinfo,decltype(&freeaddrinfo)> resolved(addresses,freeaddrinfo);
-    const auto deadline=started+std::chrono::seconds(path=="/device/identity"?2:15);
+    const auto deadline=started+std::chrono::seconds((heartbeat || path=="/device/identity")?2:15);
     // DNS has a separate measured phase. Give TCP/TLS their own 5s budget,
     // capped by the remaining overall deadline rather than spending it on DNS.
     const auto connect_deadline=std::min(deadline,Clock::now()+std::chrono::seconds(5));

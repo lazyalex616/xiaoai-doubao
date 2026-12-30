@@ -25,6 +25,7 @@ struct RealtimePreset {
 
 struct Realtime {
   std::string protocol{"v3"}; // Programmatic callers; device load() defaults to O2.
+  bool resume_dialog{false};  // Opt in to conversation continuity on v3.
   int o2_end_smooth_window_ms{2500};
   std::string o2_voice{"zh_female_vv_jupiter_bigtts"};
   std::string ws_url() const;
@@ -33,6 +34,7 @@ struct Realtime {
   std::string access_token;
   std::string secret_key;
   RealtimePreset preset;
+  std::string relay_origin;  // Empty keeps the direct voice connection.
 
   std::map<std::string, std::string> request_headers() const;
 };
